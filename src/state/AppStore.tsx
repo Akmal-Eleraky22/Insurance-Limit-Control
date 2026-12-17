@@ -1,0 +1,560 @@
+/**
+ * Application state. Screens read data and derived results from here and call the mutations below.
+ * Every write goes through a repository, then the affected slice is reloaded from it, so the
+ * in-memory state always matches what the data layer holds (mock now, Dataverse later).
+ * All calculations come from src/domain/engine; nothing is computed ad hoc in screens.
+ */
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createRepositories, SCENARIOS, type Repositories, type ScenarioDef } from "../data";
+import type { SetupCollection, SetupSingleton } from "../data/repositories";
+import { DIM, iso } from "../domain/calendar";
+import { GROUP_LABEL, LIMIT_GROUPS, TEAM_AUDIENCE, valName } from "../domain/constants";
+import { alertMessages, alertRaisedEntries, operationalAlerts, sortAlerts, subscriptionAlerts } from "../domain/engine/alerts";
+import { level, pathText } from "../domain/engine/drill";
+import { simulateExecution, type ExecutionResult } from "../domain/engine/execution";
+import { evaluate, ruleOnDay, type Evaluation } from "../domain/engine/limits";
+import { buildReadModel, ruleKey, withExtraLines, type ReadModel, type ResolvedLine, type RuleIndex, type VT } from "../domain/engine/readModel";
+import { unmappedCheck } from "../domain/engine/mapping";
+import { scheduledMessages, type SummaryContent } from "../domain/engine/summaries";
+import { shortDay } from "../domain/calendar";
+import { navigationItems, navigationTree, screenFromHash, screenHref } from "../navigation";
+import { SCREENS, permsFor, roleKey, rolesFor, type AlertTab, type Perms, type Role, type ScreenId } from "../domain/permissions";
+import type {
+  Action, ActivityEntry, Alert, AlertSubscription, BusinessUnit, Department, DotcareFeed, DuplicateCodeAttempt, LimitGroup, LimitRule,
+  MonthCloseSnapshot, Operations, Person, PlanState, PlanVersion, Prospect, RescheduleItem, ScopeField, Setup, WhatIfContract,
+} from "../domain/types";
+
+export interface Selection { accountId: string; buId: string; group: LimitGroup }
+export interface DrillState { view: ScopeField; open: Record<string, 1>; from: number | null; to: number | null; vt: VT | null; q: string }
+export type SetupOp =
+  | { kind: "upsert"; collection: SetupCollection; record: Setup[SetupCollection][number] }
+  | { kind: "remove"; collection: SetupCollection; id: string }
+  | { kind: "singleton"; name: SetupSingleton; value: Setup[SetupSingleton] };
+/** One Activity log row to write: who and when are added by the store. */
+export type LogChange = Omit<ActivityEntry, "at" | "day" | "time" | "user" | "note"> & { note?: string };
+
+/** Display time of a row written now: As-of day of the month and the clock time. */
+const clock = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+const byNewest = (a: ActivityEntry, b: ActivityEntry) => b.day - a.day || (b.time < a.time ? -1 : b.time > a.time ? 1 : 0);
+
+interface Data {
+  repos: Repositories;
+  bus: BusinessUnit[];
+  depts: Department[];
+  people: Person[];
+  setup: Setup;
+  /** Setup as loaded, so the mapping screen can show codes that were unmapped and later mapped. */
+  initialSetup: Setup;
+  feed: DotcareFeed;
+  ops: Operations;
+  plans: Record<string, PlanState>;
+}
+
+const blankDrill: DrillState = { view: "spec", open: {}, from: null, to: null, vt: null, q: "" };
+
+function useAppState() {
+  const [scenario, setScenario] = useState<ScenarioDef>(SCENARIOS[0]);
+  const [data, setData] = useState<Data | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [prospects, setProspects] = useState<Record<string, Prospect[]>>({});
+  const [roleId, setRoleId] = useState("admin");
+  /** Signed-in user (mock now, Dataverse later). Test tools are offered only on mock data. */
+  const [user, setUser] = useState<{ name: string; testTools: boolean } | null>(null);
+  /** Test tools switch: show the screens hidden in Phase 1. */
+  const [laterPhases, setLaterPhases] = useState(false);
+  const needsDefault = useRef(true);
+  const [sel, setSel] = useState<Selection>(scenario.sel);
+  const [ov, setOv] = useState<{ accountId: string; buId: string; group: LimitGroup | "All" }>({ accountId: "All", buId: "All", group: "All" });
+  const [asof, setAsof] = useState(scenario.startDay);
+  const [screen, setScreen] = useState<ScreenId>(() => screenFromHash(window.location.hash) || scenario.screen);
+  const [drill, setDrillState] = useState<DrillState>(blankDrill);
+  const [alertTab, setAlertTab] = useState<AlertTab>("alerts");
+  /** "hub" is the Setup landing page (grouped section cards); any other value is an open Setup section. */
+  const [setupTab, setSetupTab] = useState("hub");
+  const [mappingTab, setMappingTab] = useState("unmapped");
+  const [toast, setToast] = useState("");
+  const [actionDraft, setActionDraft] = useState<Partial<Action> & { level?: boolean } | null>(null);
+  /** Add-subscription form opened from a drill-down row (pre-filled with the row's scope). */
+  const [subscriptionDraft, setSubscriptionDraft] = useState<Partial<AlertSubscription> | null>(null);
+  /** Portfolio what-if (session only): overrides per rule id and extra contracts. Never saved to Setup. */
+  const [whatIf, setWhatIf] = useState<{ rows: Record<string, { N: number; C: number; L: number }>; extra: WhatIfContract[] }>({ rows: {}, extra: scenario.portfolioExtras });
+  const loadNo = useRef(0);
+
+  /* ---------- Loading ---------- */
+  const load = useCallback(async (sc: ScenarioDef) => {
+    const no = ++loadNo.current;
+    setData(null);
+    setError(null);
+    try {
+      const repos = createRepositories(sc);
+      const [bus, depts, people, me, setup, feed, ops, plans] = await Promise.all([
+        repos.reference.listBusinessUnits(), repos.reference.listDepartments(), repos.reference.listPeople(), repos.user.currentUser(),
+        repos.setup.load(), repos.feed.loadMonth(), repos.operations.load(), repos.planning.loadPlans(),
+      ]);
+      if (no !== loadNo.current) return;
+      // The role comes from the signed-in user. Only Test tools (mock data) may switch it afterwards.
+      setUser((u) => {
+        if (!u) setRoleId(me.role === "coord" && me.buId ? "coord:" + me.buId : me.role);
+        return { name: me.name, testTools: me.testTools };
+      });
+      needsDefault.current = true;
+      setProspects({});
+      setWhatIf({ rows: {}, extra: sc.portfolioExtras.map((x) => ({ ...x })) });
+      setData({ repos, bus, depts, people, setup, initialSetup: setup, feed, ops, plans });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+  useEffect(() => { load(scenario); }, [scenario, load]);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3800); return () => clearTimeout(t); }, [toast]);
+
+  const say = (t: string) => setToast(t);
+  const roles: Role[] = useMemo(() => rolesFor(data?.bus || []), [data?.bus]);
+  const role = roles.find((r) => r.id === roleId) || roles[0] || { id: "admin", label: "Insurance Admin" };
+  const perms: Perms = useMemo(() => permsFor(role.id, laterPhases), [role.id, laterPhases]);
+  /** Name shown on the user chip and written to the Activity log. On mock data: the test person for the chosen role. */
+  const userName = useMemo(() => {
+    if (!data || !user) return role.label;
+    const k = roleKey(role.id);
+    const p = data.people.find((q) => q.role === k && (!role.buId || q.buId === role.buId));
+    return user.testTools ? p?.name || role.label : user.name;
+  }, [data, user, role.id, role.buId, role.label]);
+
+  /* ---------- Names ---------- */
+  const names = useMemo(() => {
+    const a = new Map((data?.setup.accounts || []).map((x) => [x.id, x.name] as const));
+    const b = new Map((data?.bus || []).map((x) => [x.id, x.name] as const));
+    const d = new Map((data?.depts || []).map((x) => [x.id, x.name] as const));
+    return { account: (id: string) => a.get(id) || id, bu: (id: string) => b.get(id) || id, dept: (id: string) => d.get(id) || id };
+  }, [data?.setup.accounts, data?.bus, data?.depts]);
+
+  /* ---------- Read model (rebuilt only when mappings change) ---------- */
+  const mappingSig = data ? JSON.stringify([data.setup.accounts.map((a) => [a.id, a.dotcareCode, a.active]), data.setup.buMappings, data.setup.departmentMappings, data.setup.careUnits]) : "";
+  const base: ReadModel | null = useMemo(() => (data ? buildReadModel(data.feed, data.setup) : null), [data?.feed, mappingSig]);
+
+  /* ---------- Recovery plan execution (replayed to the as-of day) and closed-loop merge ---------- */
+  const execs = useMemo(() => {
+    const out: Record<string, ExecutionResult> = {};
+    if (!data) return out;
+    Object.values(data.plans).forEach((ps) => {
+      if (ps.versions.length && prospects[ps.ruleKey]) out[ps.ruleKey] = simulateExecution(ps.versions, prospects[ps.ruleKey], asof);
+    });
+    return out;
+  }, [data?.plans, prospects, asof]);
+
+  const merged = useMemo(() => {
+    const m = new Map<string, RuleIndex>();
+    if (!base || !data) return m;
+    Object.entries(execs).forEach(([key, ex]) => {
+      if (!ex.attendees.length) return;
+      const x = base.idx.get(key);
+      if (!x) return;
+      const [accountId, buId] = key.split("|");
+      const acctCode = data.setup.accounts.find((a) => a.id === accountId && a.active)?.dotcareCode || "";
+      const buCode = data.setup.buMappings.find((b) => b.businessUnitId === buId && b.active)?.dotcareCode || "";
+      const meta = specMeta(x);
+      const lines: ResolvedLine[] = [];
+      ex.attendees.forEach((a) => {
+        const sm = meta[a.specialty] || { unit: "", doctor: "", dx: "" }, pid = `PC-${a.prospectId}`, consult = Math.min(a.amount, 300);
+        const common = { visitId: `PV-${a.prospectId}`, patientId: pid, day: a.day, accountCode: acctCode, buCode, unitCode: sm.unit, specialty: a.specialty, doctor: sm.doctor, diagnosis: sm.dx, status: "active" as const, source: "plan" as const, planVersion: a.version, prospectId: a.prospectId, vt: "E" as const, u: pid, group: "OPD_ER" as const, plan: true };
+        lines.push({ ...common, id: `PL-${a.prospectId}-1`, service: "Consultation", amount: consult });
+        if (a.amount > consult) lines.push({ ...common, id: `PL-${a.prospectId}-2`, service: "Investigations", amount: a.amount - consult });
+      });
+      const y = withExtraLines(x, lines);
+      if (y) m.set(key, y);
+    });
+    return m;
+  }, [base, execs, data?.setup.accounts, data?.setup.buMappings]);
+
+  const indexOf = useCallback((k: string) => merged.get(k) || base?.idx.get(k), [merged, base]);
+
+  /* ---------- Default selection: Default view group, first Over limit rule (within the user's BU) ---------- */
+  useEffect(() => {
+    if (!data || !base || !needsDefault.current) return;
+    needsDefault.current = false;
+    const g = data.setup.general.defaultGroup, fm0 = data.setup.general.forecastMethod;
+    const combos = data.setup.accounts.filter((a) => a.active).flatMap((a) => data.bus.filter((b) => b.active && (!role.buId || b.id === role.buId)).map((b) => [a.id, b.id] as const));
+    const withRule = combos.filter(([a, b]) => ruleOnDay(data.setup, a, b, g, asof));
+    const over = withRule.find(([a, b]) => evaluate(base.idx.get(ruleKey(a, b, g)), ruleOnDay(data.setup, a, b, g, asof)!, asof, fm0).status === "red");
+    const pick = over || withRule[0];
+    if (pick) setSel({ accountId: pick[0], buId: pick[1], group: g });
+  }, [data, base]);
+
+  /* ---------- Selection, rule, evaluation ---------- */
+  const key = ruleKey(sel.accountId, sel.buId, sel.group);
+  const rule: LimitRule | null = data ? ruleOnDay(data.setup, sel.accountId, sel.buId, sel.group, asof) : null;
+  const x = indexOf(key);
+  const fm = data?.setup.general.forecastMethod || "trailing7";
+  const m: Evaluation | null = useMemo(() => (rule ? evaluate(x, rule, asof, fm) : null), [x, rule, asof, fm]);
+
+  /* ---------- Alerts, notifications, summaries, mapping check ---------- */
+  const alerts: Alert[] = useMemo(() => {
+    if (!data) return [];
+    return sortAlerts(operationalAlerts(data.setup, data.bus, indexOf, asof).concat(subscriptionAlerts(data.setup, data.bus, indexOf, asof, valName)));
+  }, [data?.setup, data?.bus, indexOf, asof]);
+  /** Every alert is open until someone acknowledges it (no "needs acknowledgement" setting). */
+  const isOpen = (a: Alert) => !data?.ops.acks[a.id];
+  /** Alerts within the user's scope (an OPD Coordinator sees their own BU). */
+  const alertsInScope = useMemo(() => alerts.filter((a) => !role.buId || role.buId === a.buId), [alerts, role.buId]);
+  /** THE open-alert count: bell, menu badge, Overview button and Alerts tab all show this one number. */
+  const openAlerts = alertsInScope.filter((a) => !data?.ops.acks[a.id]).length;
+
+  const unmapped = useMemo(() => (data ? unmappedCheck(data.feed, data.setup, asof) : { hits: [], codes: [] }), [data?.feed, mappingSig, asof]);
+
+  const scheduled = useMemo(() => {
+    if (!data) return { activity: [] as ActivityEntry[], contents: [] as SummaryContent[] };
+    return scheduledMessages({
+      setup: data.setup, bus: data.bus, people: data.people, indexOf, alerts, actions: data.ops.actions, acks: data.ops.acks,
+      unmappedFirstSeen: unmapped.codes.map((u) => ({ code: u.code, codeType: u.codeType, firstDay: u.firstDay, visits: u.visits })), accountName: names.account, buName: names.bu,
+    }, asof);
+  }, [data?.setup, data?.bus, data?.people, data?.ops, indexOf, alerts, unmapped, asof, names]);
+
+  /**
+   * Activity log: rows written by people (Setup changes, acknowledgements, actions) plus rows the system writes
+   * (Alert raised, Message sent for alerts, summaries and task messages). Newest first.
+   */
+  const activity: ActivityEntry[] = useMemo(() => {
+    if (!data) return [];
+    const tasks: ActivityEntry[] = data.ops.notes.filter((n) => n.day <= asof).map((n) => ({ at: `${shortDay(n.day)} ${n.time || "—"}`, day: n.day, time: n.time || "00:00", user: "System", event: "Message sent", recordType: n.kind === "plan" ? "Recovery plan" : "Action", record: n.id, field: "", old: "", new: `${n.title}. ${n.body}`, note: `To ${n.audience} (${n.channel})` }));
+    return data.ops.activity.concat(alertRaisedEntries(alerts, names), alertMessages(alerts, data.setup, data.people, names, (a) => pathText(a.scope, valName)), scheduled.activity, tasks).sort(byNewest);
+  }, [alerts, data?.setup, data?.people, data?.ops.activity, data?.ops.notes, scheduled, names, asof]);
+
+  const navigation = useMemo(() => navigationItems(perms, { openAlerts, unmappedCodes: unmapped.codes.length }), [perms, openAlerts, unmapped.codes.length]);
+
+  const tasks = useMemo(() => Object.values(data?.ops.resched || {}).filter((r) => r.task).map((r) => r.task!).sort((a, b) => (a.id < b.id ? -1 : 1)), [data?.ops.resched]);
+
+  /* ---------- Navigation ---------- */
+  // Keep selections in memory. History only receives an opaque entry number.
+  const snapshot = { sel, ov, asof, drill, alertTab, setupTab, mappingTab, roleId, scenario: scenario.id };
+  const entries = useRef(new Map<number, { state: typeof snapshot; label: string; y: number; fields: Map<string, unknown> }>());
+  const sequence = useRef(0);
+  const [entry, setEntry] = useState(0);
+  const [fields, setFields] = useState(() => new Map<string, unknown>());
+  const [backLabel, setBackLabel] = useState("");
+  React.useLayoutEffect(() => {
+    if (history.state?.ilc !== entry) history.replaceState({ ...history.state, ilc: entry }, "");
+    entries.current.set(entry, { state: snapshot, label: backLabel, y: window.scrollY, fields });
+    if (entries.current.size > 150) entries.current.delete(entries.current.keys().next().value!);
+  });
+  const rememberScroll = () => {
+    const current = entries.current.get(entry);
+    if (current) current.y = window.scrollY;
+  };
+  /**
+   * Push one history entry. Options:
+   *   reset  forget every remembered entry (role or scenario changed: old context no longer applies)
+   *   fresh  same screen, but start from its home (screen-local filters are not carried over)
+   *   top    scroll to the top even when staying on the same screen (a new page inside the screen)
+   */
+  const navigate = (target: ScreenId, label: string, opt: { reset?: boolean; fresh?: boolean; top?: boolean } = {}) => {
+    rememberScroll();
+    if (opt.reset) entries.current.clear();
+    const id = ++sequence.current;
+    history.pushState({ ilc: id }, "", screenHref(target));
+    setEntry(id);
+    const nextFields = target === screen && !opt.reset && !opt.fresh ? new Map(fields) : new Map<string, unknown>();
+    setFields(nextFields);
+    setBackLabel(label);
+    setScreen(target);
+    if (target !== screen || opt.reset || opt.fresh || opt.top) window.scrollTo(0, 0);
+    return nextFields;
+  };
+  /**
+   * Open a screen. `root` (sidebar) starts a fresh trail with no Back; choosing the screen that is
+   * already open from the sidebar returns to that screen's home (for example the Setup landing page).
+   * Returns the new entry's field map so callers can pre-set screen-local state (see useViewState).
+   */
+  const go = (target: ScreenId, root = false) => {
+    if (!perms.screens.includes(target)) return;
+    if (target === screen && !root) return;
+    if (root) setSetupTab("hub");
+    if (target === screen) return navigate(target, "", { fresh: true });
+    return navigate(target, root ? "" : SCREENS[screen].title);
+  };
+  useEffect(() => {
+    const old = history.scrollRestoration;
+    history.scrollRestoration = "manual";
+    return () => { history.scrollRestoration = old; };
+  }, []);
+  useEffect(() => {
+    const restore = () => {
+      const id = history.state?.ilc;
+      if (id === entry) return;
+      rememberScroll();
+      const requested = screenFromHash(location.hash) || scenario.screen;
+      const target = perms.screens.includes(requested) ? requested : perms.screens[0];
+      const saved = entries.current.get(id);
+      const v = saved?.state;
+      if (saved && v && v.roleId === roleId && v.scenario === scenario.id) {
+        setSel(v.sel); setOv(v.ov); setAsof(v.asof); setDrillState(v.drill);
+        setAlertTab(v.alertTab); setSetupTab(v.setupTab); setMappingTab(v.mappingTab);
+        setEntry(id); setFields(saved.fields); setBackLabel(saved.label);
+      } else {
+        setEntry(++sequence.current); setFields(new Map()); setBackLabel("");
+      }
+      setActionDraft(null); setSubscriptionDraft(null); setScreen(target);
+      requestAnimationFrame(() => window.scrollTo(0, saved?.y ?? 0));
+    };
+    window.addEventListener("hashchange", restore);
+    window.addEventListener("popstate", restore);
+    return () => { window.removeEventListener("hashchange", restore); window.removeEventListener("popstate", restore); };
+  }, [entry, roleId, scenario, perms]);
+  const select = (accountId: string, buId: string, group: LimitGroup) => {
+    setSel({ accountId, buId: role.buId || buId, group });
+    setDrillState((d) => ({ ...blankDrill, from: d.from, to: d.to, view: d.view }));
+  };
+  const moveTo = (d: number) => {
+    const max = data?.feed.maxDay || DIM;
+    const day = Math.max(1, Math.min(max, d));
+    setAsof(day);
+    setDrillState((s) => ((s.to && s.to > day) || (s.from && s.from > day) ? { ...s, from: null, to: null } : s));
+  };
+  const changeScenario = (id: string) => {
+    const sc = SCENARIOS.find((s) => s.id === id) || SCENARIOS[0];
+    setScenario(sc);
+    setSel({ ...sc.sel, buId: role.buId && sc.id === "demo" ? role.buId : sc.sel.buId });
+    setOv({ accountId: "All", buId: "All", group: "All" });
+    setAsof(sc.startDay);
+    setSetupTab("hub");
+    navigate(perms.screens.includes(sc.screen) ? sc.screen : perms.screens[0], "", { reset: true });
+    setDrillState(blankDrill);
+  };
+  const reset = () => { changeScenario(scenario.id); load(scenario); say("Demo reset to its starting data."); };
+  const pickRole = (id: string) => {
+    const r = roles.find((q) => q.id === id);
+    setRoleId(id);
+    if (r?.buId) { setSel((s) => ({ ...s, buId: r.buId! })); setOv((o) => ({ ...o, buId: r.buId! })); }
+    const p = permsFor(id, laterPhases);
+    setSetupTab("hub");
+    navigate(p.screens.includes(screen) ? screen : p.screens[0] || "overview", "", { reset: true });
+    setActionDraft(null); setSubscriptionDraft(null);
+  };
+  /** Test tools: show or hide the screens kept for later phases. */
+  const showLaterPhases = (on: boolean) => {
+    setLaterPhases(on);
+    const p = permsFor(role.id, on);
+    if (!p.screens.includes(screen)) navigate(p.screens[0] || "overview", "", { reset: true });
+    if (!p.tabs.includes(alertTab)) setAlertTab(p.tabs[0]);
+  };
+
+  /* ---------- Mutations ---------- */
+  /** Write Activity log rows for something a person did now. */
+  const logActivity = async (d: Data, rows: LogChange[]) => {
+    if (!rows.length) return;
+    const time = clock();
+    await d.repos.operations.appendActivity(rows.map((r) => ({ note: "", ...r, at: `${shortDay(asof)} ${time}`, day: asof, time, user: userName })));
+  };
+  const stamp = () => `${shortDay(asof)} ${clock()}`;
+  const reloadOps = async (d: Data) => { const ops = await d.repos.operations.load(); setData((cur) => (cur ? { ...cur, ops } : cur)); };
+  const reloadSetup = async (d: Data) => { const setup = await d.repos.setup.load(); setData((cur) => (cur ? { ...cur, setup } : cur)); };
+
+  const ack = async (a: Alert) => {
+    if (!data || !perms.ack) return;
+    if (data.ops.acks[a.id]) return;
+    await data.repos.operations.acknowledge(a.id, { by: userName, at: stamp(), day: asof });
+    await logActivity(data, [{ event: "Alert acknowledged", recordType: "Alert", record: a.id, field: "Acknowledged", old: "Open", new: "Acknowledged" }]);
+    await reloadOps(data);
+    say("Alert acknowledged");
+  };
+  const avgAt = (a: Pick<Action, "accountId" | "buId" | "group" | "scope">, d: number) => {
+    if (!data) return null;
+    const r = ruleOnDay(data.setup, a.accountId, a.buId, a.group, d);
+    if (!r) return null;
+    const xx = indexOf(ruleKey(a.accountId, a.buId, a.group));
+    if (Object.values(a.scope).some(Boolean)) return level(xx, a.scope, d, r, 1).avg;
+    return evaluate(xx, r, d, data.setup.general.forecastMethod).avg;
+  };
+  const addAction = async (a: Omit<Action, "id" | "status" | "note" | "createdDay" | "before" | "history">) => {
+    if (!data || !perms.createAction) return;
+    const id = "AC-" + String(data.ops.actions.length + 1).padStart(3, "0");
+    const action: Action = { ...a, id, status: "Open", note: "", createdDay: asof, before: avgAt(a, asof), history: [{ status: "Open", by: userName, at: stamp() }] };
+    await data.repos.operations.upsertAction(action);
+    const where = `${names.account(a.accountId)} · ${names.bu(a.buId)} · ${GROUP_LABEL[a.group]}`;
+    await data.repos.operations.addNotification({
+      id: "N-" + id, day: asof, time: "", kind: "task", channel: "Task", audience: TEAM_AUDIENCE[a.owner] || "Insurance team", buId: a.buId,
+      title: `Action ${id} assigned: ${a.type}`,
+      body: `${where}${pathText(a.scope, valName) && a.owner !== "Contact Center" ? ", " + pathText(a.scope, valName) : ""}. ${a.direction || "No direction"}. Due ${a.due}. Clinically necessary care is never delayed or reduced for financial reasons.`,
+    });
+    await logActivity(data, [{ event: "Action created", recordType: "Action", record: id, field: "Owner", old: "", new: a.owner, note: `${a.type}${a.alertId ? " · from " + a.alertId : ""}` }]);
+    await reloadOps(data);
+    say(`Action created: ${id} sent to ${a.owner}.`);
+  };
+  const updateAction = async (id: string, p: Partial<Action>) => {
+    if (!data) return;
+    const a = data.ops.actions.find((q) => q.id === id);
+    if (!a) return;
+    const next: Action = { ...a, ...p, history: p.status && p.status !== a.status ? a.history.concat([{ status: p.status, by: userName, at: stamp() }]) : a.history };
+    await data.repos.operations.upsertAction(next);
+    const rows: LogChange[] = [];
+    if (next.status !== a.status) rows.push({ event: "Action status changed", recordType: "Action", record: id, field: "Status", old: a.status, new: next.status });
+    if (next.owner !== a.owner || next.assigned !== a.assigned) rows.push({ event: "Action reassigned", recordType: "Action", record: id, field: "Assigned to", old: [a.owner, a.assigned].filter(Boolean).join(" · "), new: [next.owner, next.assigned].filter(Boolean).join(" · ") });
+    await logActivity(data, rows);
+    await reloadOps(data);
+    say(`${id} updated.`);
+  };
+  const saveFlex = async (appt: { id: string; patientId: string; specialty: string; day: number }, flexible: "Yes" | "No", reason: string, rk: string) => {
+    if (!data || !perms.flex) return;
+    const old = data.ops.resched[appt.id];
+    const n = Object.values(data.ops.resched).filter((r) => r.taskNo).length + 1;
+    const taskNo = old?.taskNo || (flexible === "Yes" ? n : null);
+    const was = old?.task;
+    const task = flexible === "Yes" ? { id: "CC-" + String(taskNo).padStart(3, "0"), appointmentId: appt.id, patientId: appt.patientId, specialty: appt.specialty, day: appt.day, reason, status: was ? was.status : ("Open" as const), ruleKey: rk } : null;
+    const item: RescheduleItem = { appointmentId: appt.id, flexible, reason, by: userName, taskNo, task, rev: (old?.rev || 0) + 1 };
+    await data.repos.operations.saveReschedule(item);
+    if (task && !was)
+      await data.repos.operations.addNotification({ id: "NT-" + appt.id + "-" + item.rev, day: asof, time: "", kind: "task", channel: "Task", audience: "Contact Center lead", title: `Reschedule task ${task.id}`, body: `Appointment ${appt.id} is marked clinically flexible by the OPD Coordinator. Offer the patient a date next month only if they agree. Urgent and time-sensitive cases are never deferred.` });
+    await reloadOps(data);
+    say(flexible === "Yes" ? `Contact Center task created for ${appt.id}.` : `${appt.id} keeps its date. No task sent.`);
+  };
+  /** Patient-level next-month request (Synapse V5-V7 rebooking). Never blocks care: the clinician and patient decide. */
+  const requestNextMonth = async (patientId: string, rk: string, charge: number, reference: number) => {
+    if (!data || !perms.requestNextMonth || data.ops.nextMonthRequests[patientId]) return;
+    const no = Object.keys(data.ops.nextMonthRequests).length + 1, id = "JR-" + String(no).padStart(3, "0");
+    await data.repos.operations.saveNextMonthRequest({ id, patientId, ruleKey: rk, day: asof, by: role.label, at: stamp(), charge, reference, status: "Requested" });
+    await data.repos.operations.addNotification({ id: "NJ-" + id, day: asof, time: "", kind: "task", channel: "Task", audience: "Contact Center lead", title: `Next-month request ${id}`, body: `A clinically flexible visit was confirmed and the patient agreed to a January date. Offer the booking; keep any medically indicated date.` });
+    await reloadOps(data);
+    say(`January request ${id} recorded for ${patientId}.`);
+  };
+  const setNextMonthStatus = async (patientId: string, status: "Booked" | "Declined") => {
+    if (!data) return;
+    const r = data.ops.nextMonthRequests[patientId];
+    if (!r) return;
+    await data.repos.operations.saveNextMonthRequest({ ...r, status });
+    await reloadOps(data);
+    say(`${r.id} marked ${status.toLowerCase()}.`);
+  };
+  const taskDone = async (appointmentId: string) => {
+    if (!data) return;
+    const r = data.ops.resched[appointmentId];
+    if (!r || !r.task) return;
+    await data.repos.operations.saveReschedule({ ...r, task: { ...r.task, status: "Done" }, rev: r.rev + 1 });
+    await reloadOps(data);
+    say(`${r.task.id} marked done.`);
+  };
+  /** Save Setup records through the repository and write one Activity log row per changed field. */
+  const saveSetup = async (ops: SetupOp[], changes: LogChange[], msg = "Saved") => {
+    if (!data || !perms.editSetup) return false;
+    for (const o of ops) {
+      if (o.kind === "upsert") await data.repos.setup.upsert(o.collection, o.record as never);
+      else if (o.kind === "remove") await data.repos.setup.remove(o.collection, o.id);
+      else await data.repos.setup.saveSingleton(o.name, o.value as never);
+    }
+    await logActivity(data, changes);
+    await reloadSetup(data);
+    await reloadOps(data);
+    say(msg);
+    return true;
+  };
+  const recordDuplicate = async (e: Omit<DuplicateCodeAttempt, "at" | "user">) => {
+    if (!data) return;
+    await data.repos.setup.appendDuplicateAttempt({ ...e, at: stamp(), user: userName });
+    await reloadSetup(data);
+  };
+
+  /* ---------- Planning ---------- */
+  const defaultPlan = (k: string): PlanState => ({ ruleKey: k, overrides: {}, locks: {}, scenarios: [], versions: [], segment: -1, conversionPct: data?.setup.general.planning.conversionPct || 25, unitCost: data?.setup.general.planning.unitCost ?? 5 });
+  const planOf = (k: string) => data?.plans[k] || defaultPlan(k);
+  const ensureProspects = useCallback(async (k: string, specialties: string[]) => {
+    if (!data || prospects[k]) return;
+    const list = await data.repos.planning.loadProspects(k, specialties);
+    setProspects((p) => (p[k] ? p : { ...p, [k]: list }));
+  }, [data, prospects]);
+  const savePlan = async (ps: PlanState) => {
+    if (!data) return;
+    await data.repos.planning.savePlan(ps);
+    const plans = await data.repos.planning.loadPlans();
+    setData((cur) => (cur ? { ...cur, plans } : cur));
+  };
+  const approvePlan = async (ps: PlanState, v: Omit<PlanVersion, "no" | "by" | "day">, where: string) => {
+    if (!data || !perms.approvePlan) return;
+    const no = ps.versions.length + 1;
+    const version: PlanVersion = { ...v, no, by: userName, day: asof };
+    await savePlan({ ...ps, versions: ps.versions.concat([version]), overrides: {}, locks: {} });
+    await data.repos.operations.addNotification({ id: `NP-${ps.ruleKey}-${no}`, day: asof, time: "", kind: "plan", channel: "Task", audience: "CRM Campaign Manager", title: `Recovery plan v${no} approved: ${where}`, body: `${v.count} additional eligible patients across ${Object.values(v.targets).filter((n) => n > 0).length} specialties from ${asof + 1 > DIM ? "—" : "tomorrow"}. Outreach only to eligible patients with consent and a genuine care need. No care is delayed or reduced.` });
+    await reloadOps(data);
+    say(`Plan v${no} approved. Simulated outreach starts tomorrow.`);
+    go("execution");
+  };
+
+  /* ---------- Month close (Phase 2, feature 50) ---------- */
+  const closeMonth = async () => {
+    if (!data || !perms.closeMonth) return;
+    const rows: MonthCloseSnapshot["rows"] = [];
+    data.setup.accounts.forEach((a) => data.bus.forEach((b) => LIMIT_GROUPS.forEach((g) => {
+      const r = ruleOnDay(data.setup, a.id, b.id, g, asof);
+      if (!r) return;
+      const e = evaluate(indexOf(ruleKey(a.id, b.id, g)), r, asof, data.setup.general.forecastMethod);
+      rows.push({ ruleId: r.id, name: `${a.name} · ${b.name} · ${GROUP_LABEL[g]}`, unit: r.metric, count: e.N, charge: e.C, average: e.avg, limit: r.limit, ceiling: e.ceiling, loss: e.loss, status: e.status });
+    })));
+    await data.repos.operations.saveMonthClose({ at: stamp(), by: userName, day: asof, rows });
+    await reloadOps(data);
+    say("Month figures frozen. Export them to compare with the insurer's statement.");
+  };
+  const reopenMonth = async () => {
+    if (!data || !perms.closeMonth) return;
+    await data.repos.operations.saveMonthClose(null);
+    await reloadOps(data);
+    say("Month close removed.");
+  };
+
+  return {
+    scenario, scenarios: SCENARIOS, changeScenario, reset, loading: !data && !error, error, data, base, names,
+    roles, role, roleId: role.id, pickRole, perms, userName, testTools: !!user?.testTools, laterPhases, showLaterPhases, people: data?.people || [],
+    sel, select, ov, setOv, asof, moveTo, maxDay: data?.feed.maxDay || DIM, screen, go, entry, fields, backLabel,
+    /** Push a deeper view of the current screen (drill level, detail page, Setup section). Back returns to the view before it. */
+    deepen: (label: string, top = false) => navigate(screen, label, { top }),
+    back: () => history.back(),
+    /** Screens for the shared navigation component (role-filtered, with badges). */
+    navigation,
+    /** The same screens grouped for the sidebar (Talent Acquisition group rows with indented children). */
+    navTree: navigationTree(navigation),
+    drill, setDrill: (p: Partial<DrillState>) => setDrillState((d) => ({ ...d, ...p })), resetDrill: (p: Partial<DrillState> = {}) => setDrillState({ ...blankDrill, ...p }),
+    alertTab, setAlertTab, setupTab, setSetupTab, mappingTab, setMappingTab,
+    key, rule, x, m, indexOf, alerts, alertsInScope, isOpen, openAlerts, activity, summaries: scheduled.contents, tasks, unmapped, execs, prospects,
+    toast, say, actionDraft, setActionDraft, subscriptionDraft, setSubscriptionDraft,
+    ack, addAction, updateAction, saveFlex, taskDone, requestNextMonth, setNextMonthStatus, whatIf, setWhatIf, saveSetup, recordDuplicate, avgAt,
+    planOf, ensureProspects, savePlan, approvePlan, closeMonth, reopenMonth,
+    title: data ? `${names.account(sel.accountId)} · ${names.bu(sel.buId)} · ${GROUP_LABEL[sel.group]} · December 2026 to ${iso(asof).slice(8)} Dec` : "",
+  };
+}
+
+/** Most frequent unit, doctor and diagnosis per specialty, used to place simulated plan attendees. */
+function specMeta(x: RuleIndex) {
+  const c: Record<string, { unit: Record<string, number>; doctor: Record<string, number>; dx: Record<string, number> }> = {};
+  x.lines.forEach((l) => {
+    if (l.plan || l.vt !== "E") return;
+    const s = (c[l.specialty] = c[l.specialty] || { unit: {}, doctor: {}, dx: {} });
+    s.unit[l.unitCode] = (s.unit[l.unitCode] || 0) + 1;
+    if (l.doctor) s.doctor[l.doctor] = (s.doctor[l.doctor] || 0) + 1;
+    if (l.diagnosis) s.dx[l.diagnosis] = (s.dx[l.diagnosis] || 0) + 1;
+  });
+  const top = (o: Record<string, number>) => Object.entries(o).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+  return Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { unit: top(v.unit), doctor: top(v.doctor), dx: top(v.dx) }]));
+}
+
+
+export type AppCtx = ReturnType<typeof useAppState>;
+const Ctx = createContext<AppCtx | null>(null);
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const v = useAppState();
+  return <Ctx.Provider value={v}>{children}</Ctx.Provider>;
+}
+export function useApp(): AppCtx {
+  const v = useContext(Ctx);
+  if (!v) throw new Error("useApp must be used inside AppProvider");
+  return v;
+}
+/** For screens that only render once data is loaded. */
+export function useData() {
+  const c = useApp();
+  if (!c.data || !c.base) throw new Error("Data not loaded");
+  return { ...c, data: c.data, base: c.base };
+}
+
+/** Persist local list filters for this history entry only. */
+export function useViewState<T>(key: string, initial: T) {
+  const { fields } = useApp();
+  const [value, setValue] = useState<T>(() => fields.has(key) ? fields.get(key) as T : initial);
+  React.useLayoutEffect(() => { fields.set(key, value); }, [fields, key, value]);
+  return [value, setValue] as const;
+}

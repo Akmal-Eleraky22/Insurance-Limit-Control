@@ -1,0 +1,35 @@
+{
+  "name": "insurance-limit-control-codeapp",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Insurance Limit Control - Power Apps Code App (solution: Insurance Limit Control)",
+  "scripts": {
+    "dev": "vite --port 3000 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "typecheck": "tsc --noEmit",
+    "test:calc": "vite-node scripts/verify-calculations.ts && vite-node scripts/verify-v7.ts",
+    "e2e": "node e2e/smoke.mjs",
+    "start": "concurrently \"vite --port 3000 --strictPort\" \"pa app run --config-only --local-app-url http://localhost:3000\""
+  },
+  "dependencies": {
+    "@fontsource/urbanist": "^5.3.0",
+    "@microsoft/power-apps": "^1.2.12",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@microsoft/power-apps-cli": "1.0.0",
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^8.2.2",
+    "playwright": "1.64.1",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.21",
+    "vite-node": "^2.1.9",
+    "vite-plugin-singlefile": "^2.3.3"
+  }
+}

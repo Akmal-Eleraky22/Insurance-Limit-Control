@@ -1,0 +1,122 @@
+/**
+ * Operational alerts (LIM-R-14). Four types, kept separate:
+ *   Month to date   → Warning, Over limit
+ *   Forecast        → Expected warning, Expected over limit
+ * One alert is raised each time a track gets worse. Every alert is open until someone acknowledges it.
+ * Delivery: Alert subscriptions (one list). A subscription's Send when (Warning / Over limit) also covers the
+ * matching expected type. Start-of-day and End-of-day summaries are NOT alerts: see summaries.ts.
+ */
+import { iso, pad, shortDay } from "../calendar";
+import { ALERT_LABEL, DOCTOR_LEVEL_ROLES, GROUP_LABEL, LIMIT_GROUPS, RANK, SAFETY, SEND_WHEN_OF, STATUS_LABEL } from "../constants";
+import { pct } from "../format";
+import type { ActivityEntry, Alert, AlertSubscription, AlertType, BusinessUnit, LimitGroup, LimitStatus, Person, Scope, Setup } from "../types";
+import { level } from "./drill";
+import { evaluate, ruleOn } from "./limits";
+import { ruleKey, type RuleIndex } from "./readModel";
+
+export type IndexOf = (key: string) => RuleIndex | undefined;
+
+export function operationalAlerts(setup: Setup, bus: BusinessUnit[], indexOf: IndexOf, asof: number): Alert[] {
+  const out: Alert[] = [];
+  setup.accounts.forEach((a) =>
+    bus.forEach((b) =>
+      LIMIT_GROUPS.forEach((g) => {
+        let pm: LimitStatus = "nodata", pp: LimitStatus = "nodata";
+        for (let i = 1; i <= asof; i++) {
+          const r = ruleOn(setup, a.id, b.id, g, iso(i));
+          if (!r) { pm = pp = "nodata"; continue; }
+          const m = evaluate(indexOf(ruleKey(a.id, b.id, g)), r, i, setup.general.forecastMethod);
+          const push = (type: AlertType, trigger: string) =>
+            out.push({ id: `AL-${r.id.replace("LR-", "")}-${b.id === r.buId ? "" : b.id.replace("bu-", "").toUpperCase() + "-"}${type === "warning" ? "W" : type === "overLimit" ? "O" : type === "expectedWarning" ? "EW" : "EO"}-${pad(i)}`, type, ruleId: r.id, accountId: a.id, buId: b.id, group: g, day: i, trigger, util: m.util, projUtil: m.proj ? m.proj.util : null });
+          if (RANK[m.status] > RANK[pm])
+            push(m.status === "red" ? "overLimit" : "warning", `Month to date: ${STATUS_LABEL[pm]} → ${STATUS_LABEL[m.status]}. Used ${pct(m.util)}.`);
+          if (RANK[m.projStatus] > RANK[pp])
+            push(m.projStatus === "red" ? "expectedOverLimit" : "expectedWarning", `Forecast month-end: ${STATUS_LABEL[pp]} → ${STATUS_LABEL[m.projStatus]}. Forecast used ${pct(m.proj?.util)}.`);
+          pm = m.status;
+          pp = m.projStatus;
+        }
+      }),
+    ),
+  );
+  return out;
+}
+
+/** Specialty, doctor or diagnosis scope set on a subscription. Empty when the subscription is for whole limits. */
+export const levelScope = (s: Pick<AlertSubscription, "scope">): Scope => Object.fromEntries(Object.entries(s.scope || {}).filter(([, v]) => !!v));
+export const hasLevel = (s: Pick<AlertSubscription, "scope">) => Object.keys(levelScope(s)).length > 0;
+export const isDoctorLevel = (s: Pick<AlertSubscription, "scope">) => !!s.scope?.doc;
+const matches = (s: AlertSubscription, accountId: string, buId: string, group: LimitGroup) =>
+  (s.accountId === "All" || s.accountId === accountId) && (s.buId === "All" || s.buId === buId) && (s.group === "All" || s.group === group);
+
+/** Alerts raised by instant subscriptions with a level scope (specialty, doctor or diagnosis). */
+export function subscriptionAlerts(setup: Setup, bus: BusinessUnit[], indexOf: IndexOf, asof: number, name: (v: string) => string): Alert[] {
+  const out: Alert[] = [];
+  setup.subscriptions.filter((s) => s.active && s.type === "instant" && hasLevel(s)).forEach((s) => {
+    const scope = levelScope(s), need = s.sendWhen.includes("warning") ? 1 : 2;
+    const path = (["spec", "doc", "dx", "svc"] as const).filter((k) => scope[k]).map((k) => name(scope[k]!)).join(" › ");
+    setup.accounts.forEach((a) => bus.forEach((b) => LIMIT_GROUPS.forEach((g) => {
+      if (!matches(s, a.id, b.id, g)) return;
+      let prev: LimitStatus = "nodata";
+      for (let i = Math.max(1, s.fromDay); i <= asof; i++) {
+        const r = ruleOn(setup, a.id, b.id, g, iso(i));
+        if (!r) { prev = "nodata"; continue; }
+        const m = level(indexOf(ruleKey(a.id, b.id, g)), scope, i, r, setup.general.levelMin);
+        if (RANK[m.status] > RANK[prev] && RANK[m.status] >= need)
+          out.push({ id: `AL-${s.id}-${a.id.replace("acc-", "").toUpperCase()}-${b.id.replace("bu-", "").toUpperCase()}-${g === "OPD_ER" ? "OE" : g}-${pad(i)}`, type: m.status === "red" ? "overLimit" : "warning", ruleId: r.id, accountId: a.id, buId: b.id, group: g, day: i, trigger: `${path}: now ${STATUS_LABEL[m.status]}. Average ${m.avg == null ? "—" : m.avg.toFixed(2)} against the limit of ${r.limit}.`, util: m.util, projUtil: null, subscriptionId: s.id, scope });
+        prev = m.status;
+      }
+    })));
+  });
+  return out;
+}
+
+export function sortAlerts(a: Alert[]) {
+  return a.sort((p, q) => q.day - p.day || RANK[severityOf(q.type)] - RANK[severityOf(p.type)] || (p.id < q.id ? -1 : 1));
+}
+const severityOf = (t: AlertType) => (t === "overLimit" || t === "expectedOverLimit" ? "red" : "amber");
+
+/**
+ * The subscriptions an alert is sent to: active instant subscriptions whose scope matches and whose Send when
+ * covers the alert. A level alert goes to the subscription that raised it; a limit alert to subscriptions without a level scope.
+ */
+export function subscriptionsFor(subs: AlertSubscription[], a: Pick<Alert, "accountId" | "buId" | "group" | "type" | "subscriptionId">): AlertSubscription[] {
+  return subs.filter((s) =>
+    s.active && s.type === "instant" && s.sendWhen.includes(SEND_WHEN_OF[a.type]) &&
+    (a.subscriptionId ? s.id === a.subscriptionId : !hasLevel(s) && matches(s, a.accountId, a.buId, a.group)));
+}
+
+/** People who receive an alert from a subscription. Doctor-level alerts reach only the Insurance team and OPD Coordinators. */
+export function peopleFor(s: AlertSubscription, people: Person[], doctorLevel: boolean): Person[] {
+  return s.people.map((id) => people.find((p) => p.id === id)).filter((p): p is Person => !!p && (!doctorLevel || DOCTOR_LEVEL_ROLES.includes(p.role)));
+}
+
+/** "To Name, Name and the Teams channel" for a subscription. */
+export function deliveryText(s: AlertSubscription, people: Person[], doctorLevel = false): string {
+  const names = peopleFor(s, people, doctorLevel).map((p) => p.name);
+  const parts = names.length > 3 ? names.slice(0, 3).concat([`+${names.length - 3} more`]) : names;
+  return "To " + [parts.join(", "), s.teamsLink ? "the Teams chat or channel" : ""].filter(Boolean).join(" and ");
+}
+
+/** Simulated Teams messages for alerts, as Activity log rows. They never carry patient details. */
+export function alertMessages(alerts: Alert[], setup: Setup, people: Person[], names: { account: (id: string) => string; bu: (id: string) => string }, pathOf: (a: Alert) => string): ActivityEntry[] {
+  const out: ActivityEntry[] = [];
+  alerts.forEach((a) => {
+    const where = `${names.account(a.accountId)} · ${names.bu(a.buId)} · ${GROUP_LABEL[a.group as LimitGroup]}`;
+    subscriptionsFor(setup.subscriptions, a).forEach((s) => {
+      out.push({
+        at: `${shortDay(a.day)} 23:00`, day: a.day, time: "23:00", user: "System", event: "Message sent", recordType: "Alert subscription", record: s.id,
+        field: "", old: "", new: `${ALERT_LABEL[a.type]}: ${a.scope ? pathOf(a) + " · " : ""}${where}. ${a.trigger}${a.type.startsWith("expected") ? " This is a forecast, not a breach." : ""} ${SAFETY}`,
+        note: deliveryText(s, people, !!a.scope?.doc), subscriptionId: s.id,
+      });
+    });
+  });
+  return out;
+}
+
+/** "Alert raised" rows for the Activity log (written by the system). */
+export function alertRaisedEntries(alerts: Alert[], names: { account: (id: string) => string; bu: (id: string) => string }): ActivityEntry[] {
+  return alerts.map((a) => ({
+    at: `${shortDay(a.day)} 23:00`, day: a.day, time: "23:00", user: "System", event: "Alert raised" as const, recordType: "Alert", record: a.id,
+    field: "Type", old: "", new: ALERT_LABEL[a.type], note: `${names.account(a.accountId)} · ${names.bu(a.buId)} · ${GROUP_LABEL[a.group]}. ${a.trigger}`,
+  }));
+}

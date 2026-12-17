@@ -1,0 +1,94 @@
+import type { AlertType, CountingUnit, LimitGroup, LimitStatus, RoleKey, ScopeField, SubscriptionType } from "./types";
+
+export const LIMIT_GROUPS: LimitGroup[] = ["OPD_ER", "INP", "ICU"];
+
+export const GROUP_LABEL: Record<LimitGroup, string> = { OPD_ER: "OPD & ER", INP: "INP", ICU: "ICU" };
+
+/** The calculation model is fixed per group. It is not a setting. */
+export const GROUP_UNIT: Record<LimitGroup, CountingUnit> = { OPD_ER: "patient", INP: "night", ICU: "night" };
+
+export const GROUP_FORMULA: Record<LimitGroup, string> = {
+  OPD_ER: "Total OPD and ER charges ÷ unique patients across OPD and ER (one shared limit; a patient seen in both counts once)",
+  INP: "Total charges attributed to INP units ÷ INP patient-nights (own limit)",
+  ICU: "Total charges attributed to ICU units ÷ ICU patient-nights (own limit)",
+};
+
+export const unitWord = (g: LimitGroup) => (GROUP_UNIT[g] === "night" ? "Patient-nights" : "Unique patients");
+export const unitLow = (g: LimitGroup) => (GROUP_UNIT[g] === "night" ? "patient-nights" : "unique patients");
+export const avgWord = (g: LimitGroup) => (GROUP_UNIT[g] === "night" ? "Average per patient-night" : "Average per unique patient");
+export const denominatorNote = (g: LimitGroup) =>
+  GROUP_UNIT[g] === "night" ? "Denominator: patient-nights" : "Denominator: unique patients (OPD and ER together)";
+
+/**
+ * The ONE status mapping (agreed names, change 2). Every chip, table, alert text and message reads from here:
+ * never show Green, Amber or Red. Thresholds come from the limit rule (Warning from, Over limit from).
+ */
+export const STATUS_LABEL: Record<LimitStatus, string> = { nodata: "Not enough data", green: "Within limit", amber: "Warning", red: "Over limit" };
+/** Agreed words for figures (change 2). */
+export const WORD = { used: "Used %", roomLeft: "Room left", limitTotal: "Limit total", busyDay: "Busy day", people: "People", loss: "Loss" } as const;
+export const RANK: Record<LimitStatus, number> = { nodata: 0, green: 0, amber: 1, red: 2 };
+
+/** The four operational alert types. They share ONE recipient list. */
+export const ALERT_TYPES: AlertType[] = ["warning", "overLimit", "expectedWarning", "expectedOverLimit"];
+export const ALERT_LABEL: Record<AlertType, string> = {
+  warning: "Warning",
+  overLimit: "Over limit",
+  expectedWarning: "Expected warning",
+  expectedOverLimit: "Expected over limit",
+};
+export const ALERT_EXPLAIN: Record<AlertType, string> = {
+  warning: "Month to date has reached the rule's Warning from level.",
+  overLimit: "Month to date has reached the rule's Over limit from level. The limit is exceeded now.",
+  expectedWarning: "Forecast: the month is expected to end at Warning. Nothing has happened yet.",
+  expectedOverLimit: "Forecast: the month is expected to end above the limit. Nothing has happened yet.",
+};
+export const ALERT_SEVERITY: Record<AlertType, LimitStatus> = {
+  warning: "amber",
+  overLimit: "red",
+  expectedWarning: "amber",
+  expectedOverLimit: "red",
+};
+export const isExpected = (t: AlertType) => t === "expectedWarning" || t === "expectedOverLimit";
+
+export const FIELD: Record<ScopeField, string> = { spec: "Specialty", doc: "Doctor", dx: "Diagnosis", svc: "Service" };
+
+export const TEAMS = ["Insurance", "OPD Coordinators", "Contact Center", "CRM Campaigns"];
+export const AUDIENCES = ["Insurance team", "OPD Coordinators of the BU", "Contact Center lead", "CRM Campaign Manager", "Management"];
+export const TEAM_AUDIENCE: Record<string, string> = {
+  Insurance: "Insurance team",
+  "OPD Coordinators": "OPD Coordinators of the BU",
+  "Contact Center": "Contact Center lead",
+  "CRM Campaigns": "CRM Campaign Manager",
+};
+/** Clinical governance: doctor-level figures only go to these audiences. */
+export const DOCTOR_LEVEL_AUDIENCES = ["Insurance team", "OPD Coordinators of the BU"];
+
+/** Security roles. Doctor-level data and doctor-level subscriptions are for the Insurance team and OPD Coordinators only. */
+export const ROLE_LABEL: Record<RoleKey, string> = { admin: "Insurance Admin", analyst: "Insurance team", coord: "OPD Coordinator", mgmt: "Management", cc: "Contact Center" };
+export const DOCTOR_LEVEL_ROLES: RoleKey[] = ["admin", "analyst", "coord"];
+export const SUBSCRIPTION_TYPE_LABEL: Record<SubscriptionType, string> = { instant: "Instant alert", startOfDay: "Start-of-day summary", endOfDay: "End-of-day summary" };
+/** Base severity of an alert type: expected alerts follow the same Send when choice as actual ones. */
+export const SEND_WHEN_OF: Record<AlertType, "warning" | "overLimit"> = { warning: "warning", expectedWarning: "warning", overLimit: "overLimit", expectedOverLimit: "overLimit" };
+
+export const ACTION_STATUSES = ["Open", "Acknowledged", "In progress", "Done", "Not feasible"] as const;
+export const CAMPAIGN_SEGMENTS = ["did not come this month", "never came", "any"];
+
+export const SAFETY =
+  "Clinically necessary care is never delayed or reduced for financial reasons. Doctor-level figures are review triggers, not caps.";
+
+export const DX_NAME: Record<string, string> = {
+  I10: "High blood pressure", I25: "Coronary heart disease", E78: "High cholesterol", L20: "Atopic dermatitis", L40: "Psoriasis",
+  H90: "Hearing loss", J32: "Chronic sinusitis", M17: "Knee osteoarthritis", M23: "Knee derangement", E11: "Type 2 diabetes",
+  K29: "Gastritis", J06: "Upper respiratory infection", G43: "Migraine", H52: "Refraction disorder", G54: "Nerve root disorder", "N39.0": "Urinary tract infection",
+  J18: "Pneumonia", I21: "Acute myocardial infarction", A41: "Sepsis", K35: "Appendicitis", S72: "Hip fracture",
+};
+export const valName = (v: string) => (v === "" ? "Not recorded" : DX_NAME[v] ? `${v} ${DX_NAME[v]}` : v);
+
+/** Recovery planning: prospect segments and their suggested task (Synapse V7). */
+export const PROSPECT_SEGMENTS = ["Missed appointment", "Follow-up due", "Inactive · care due", "Pending referral", "Cancelled visit"];
+export const SEGMENT_TASK = ["Reschedule", "Send reminder", "Confirm care need", "Coordinate referral", "Offer new slot"];
+/** Fixed specialty order (Synapse V7 order, then others A-Z). Planning trials index specialties by this order. */
+export const SPECIALTY_ORDER = ["Cardiology", "Dermatology", "ENT", "Orthopedics", "Internal Medicine", "Ophthalmology", "Pediatrics", "Neurology"];
+export const orderSpecialties = (list: string[]) =>
+  [...new Set(list)].sort((a, b) => { const i = SPECIALTY_ORDER.indexOf(a), j = SPECIALTY_ORDER.indexOf(b); return (i < 0 ? 99 : i) - (j < 0 ? 99 : j) || (a < b ? -1 : 1); });
+export const FUNNEL_STEPS = ["Assigned", "Contacted", "Interested", "Booked", "Attended", "Eligible unique"];

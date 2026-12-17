@@ -1,0 +1,184 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { APP } from "../../config/environment";
+import { fmtDay, shortDay } from "../../domain/calendar";
+import { GROUP_LABEL, LIMIT_GROUPS } from "../../domain/constants";
+import type { ScreenId } from "../../domain/permissions";
+import type { LimitGroup } from "../../domain/types";
+import type { NavigationItem } from "../../navigation";
+import { useData } from "../../state/AppStore";
+import { Icon } from "../icons";
+import { Button, Field, Modal, Segmented, Select } from "../components/primitives";
+
+/**
+ * Application shell in the Talent Acquisition layout: glass top bar with the section-menu button
+ * beside the title, a side navigation panel (group rows with indented children), and the page.
+ * The old Synapse system rail is not used.
+ */
+export function Shell({ children }: { children: ReactNode }) {
+  const c = useData();
+  const [navOpen, setNavOpen] = useState(true);
+  const initials = c.userName.replace(/\(.*\)/, "").split(/[ ·]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+  return (
+    <div className="stage">
+      <header className="topbar">
+        <div className="topbar-title">
+          <button type="button" className="icon-btn" aria-controls="app-nav" aria-expanded={navOpen}
+            aria-label={navOpen ? "Hide sections menu" : "Show sections menu"} title={navOpen ? "Hide sections menu" : "Show sections menu"}
+            onClick={() => setNavOpen(!navOpen)}>
+            <Icon name="menu" size={20} strokeWidth={1.5} />
+          </button>
+          <h1 title={`${APP.displayName} · ${APP.version}`}>Insurance Limit Control</h1>
+        </div>
+        <div className="top-right">
+          {c.perms.screens.includes("alerts") && (
+            <button type="button" className="round-btn" aria-label={`Open alerts${c.openAlerts ? `, ${c.openAlerts} open` : ""}`} title="Open alerts" onClick={() => { c.setAlertTab("alerts"); c.go("alerts"); }}>
+              <Icon name="bell" size={20} />{c.openAlerts > 0 && <span className="dot" data-open-count>{c.openAlerts}</span>}
+            </button>
+          )}
+          <div className="profile-chip" title={c.role.label}><span className="avatar">{initials}</span><div><b>{c.userName}</b><span>{c.role.buId ? c.names.bu(c.role.buId) : "All business units"}</span></div></div>
+        </div>
+      </header>
+      <div className={"app-layout" + (navOpen ? "" : " is-nav-closed")}>
+        {navOpen && <SideNav />}
+        <main className="content" id="main">
+          <ContextBar />
+          {!c.data.setup.general.chargeBasisConfirmed && <div className="banner"><Icon name="info" size={17} /><span><b>Charges are services done as billed.</b> Charge basis not yet confirmed (C1).</span></div>}
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+/** Side navigation (Talent Acquisition `exp020-sidenav`): plain rows, and group rows that expand to indented children. */
+function SideNav() {
+  const c = useData();
+  const current = c.navigation.find((i) => i.id === c.screen)?.group;
+  const [open, setOpen] = useState<Set<string>>(() => new Set(current ? [current] : []));
+  const [tools, setTools] = useState(false);
+  useEffect(() => { if (current) setOpen((s) => (s.has(current) ? s : new Set([...s, current]))); }, [current]);
+  const ref = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    // Keep the current row in view when the panel scrolls (vertical) or becomes a strip (narrow screens).
+    const nav = ref.current, active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!nav || !active) return;
+    const a = active.getBoundingClientRect(), n = nav.getBoundingClientRect();
+    if (a.top < n.top || a.bottom > n.bottom) nav.scrollTop += a.top - n.top - n.height / 2;
+    const strip = nav.querySelector("ul");
+    if (strip && strip.scrollWidth > strip.clientWidth && (a.left < n.left || a.right > n.right)) strip.scrollLeft += a.left - n.left - 24;
+  }, [c.screen, open]);
+  const link = (item: NavigationItem, cls: string) => {
+    const on = c.screen === item.id;
+    return (
+      <a href={item.href} className={cls + (on ? (cls === "sidenav-item" ? " is-active" : " is-current") : "")} aria-current={on ? "page" : undefined} title={item.title}
+        aria-label={item.badge ? `${item.title}, ${item.badge.count} ${item.badge.tone === "danger" ? "to acknowledge" : "unmapped codes"}` : undefined}
+        onClick={(e) => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          c.go(item.id as ScreenId, true);
+        }}>
+        {cls === "sidenav-item" && <Icon name={item.icon} size={20} strokeWidth={1.5} />}
+        <span>{item.title}</span>
+        {item.badge && <b className={"sidenav-badge " + item.badge.tone}>{item.badge.count}</b>}
+      </a>
+    );
+  };
+  return (
+    <>{tools && <TestTools onClose={() => setTools(false)} />}
+    <nav ref={ref} className="sidenav" id="app-nav" aria-label="Insurance Limit Control sections">
+      <ul>
+        {c.navTree.map((e) => {
+          if (e.kind === "item") return <li key={e.item.id}>{link(e.item, "sidenav-item")}</li>;
+          const expanded = open.has(e.id), active = e.id === current;
+          const hidden = expanded ? [] : e.children.filter((i) => i.badge);
+          return (
+            <li key={e.id} className="has-children">
+              <button type="button" className={"sidenav-item is-group" + (active ? " is-active" : "")} aria-expanded={expanded}
+                onClick={() => setOpen((s) => { const n = new Set(s); if (n.has(e.id)) n.delete(e.id); else n.add(e.id); return n; })}>
+                <Icon name={e.icon} size={20} strokeWidth={1.5} /><span>{e.label}</span>
+                {hidden.map((i) => <b key={i.id} className={"sidenav-badge " + i.badge!.tone} title={`${i.title}: ${i.badge!.count}`}>{i.badge!.count}</b>)}
+                <Icon name={expanded ? "chevronDown" : "chevronRight"} size={14} />
+              </button>
+              <ul className={"sidenav-children" + (expanded ? "" : " is-closed")}>
+                {e.children.map((i) => <li key={i.id}>{link(i, "sidenav-child")}</li>)}
+              </ul>
+            </li>
+          );
+        })}
+        {c.testTools && <li className="sidenav-foot"><button type="button" className="sidenav-item" onClick={() => setTools(true)}><Icon name="flow" size={20} strokeWidth={1.5} /><span>Test tools</span><b className="sidenav-badge count">Mock</b></button></li>}
+      </ul>
+    </nav></>
+  );
+}
+
+/** Account, BU, department group and as-of day. The Overview can show "All"; other screens need one rule. */
+function ContextBar() {
+  const c = useData();
+  const s = c.screen, wide = s === "overview" || s === "portfolio";
+  // Settings screens have no filter bar.
+  if (s === "rules" || s === "subscriptions" || s === "settings" || s === "activity" || s === "mapping") return null;
+  if (s === "integrations") return <AsOfOnly />;
+  const accts = c.data.setup.accounts.filter((a) => a.active);
+  const pick = (k: "accountId" | "buId" | "group", v: string) => {
+    if (wide) c.setOv({ ...c.ov, [k]: v });
+    if (v !== "All") { const n = { ...c.sel, [k]: v }; c.select(n.accountId, n.buId, n.group as LimitGroup); }
+  };
+  return (
+    <div className="ctx">
+      {s !== "alerts" || c.perms.insurance ? (
+        <Select label="Account" value={wide ? c.ov.accountId : c.sel.accountId} onChange={(v) => pick("accountId", v)} options={(wide ? [["All", "All accounts"] as [string, string]] : []).concat(accts.map((a) => [a.id, a.name] as [string, string]))} />
+      ) : null}
+      <Select label="Business unit" value={c.role.buId || (wide ? c.ov.buId : c.sel.buId)} disabled={!!c.role.buId} onChange={(v) => pick("buId", v)} options={(wide ? [["All", "All business units"] as [string, string]] : []).concat(c.data.bus.filter((b) => b.active).map((b) => [b.id, b.name] as [string, string]))} />
+      <Field label="Department">
+        <Segmented label="Department" value={wide ? c.ov.group : c.sel.group} onChange={(v) => pick("group", v)} options={((wide ? [["All", "All"]] : []) as [LimitGroup | "All", string][]).concat(LIMIT_GROUPS.map((g) => [g, GROUP_LABEL[g]] as [LimitGroup | "All", string]))} />
+      </Field>
+      <AsOf />
+      <div className="refresh">Last data refresh<b>{fmtDay(c.asof)}, 23:00</b></div>
+    </div>
+  );
+}
+function AsOf() {
+  const c = useData();
+  const bf = c.data.feed.backfill;
+  return (
+    <Field label="As of">
+      <div className="stepper">
+        <Button aria-label="Previous day" icon="chevronLeft" disabled={c.asof <= 1} onClick={() => c.moveTo(c.asof - 1)} />
+        <select className="select" aria-label="As of" value={c.asof} onChange={(e) => c.moveTo(+e.target.value)} style={{ minWidth: 170 }}>
+          {Array.from({ length: c.maxDay }, (_, i) => <option key={i} value={i + 1}>Day {i + 1} · {shortDay(i + 1)}{bf && i + 1 <= bf[1] ? " (backfill)" : ""}</option>)}
+        </select>
+        <Button aria-label="Next day" icon="chevronRight" disabled={c.asof >= c.maxDay} onClick={() => c.moveTo(c.asof + 1)} />
+      </div>
+    </Field>
+  );
+}
+
+/**
+ * Test tools (mock data only, change 5): the demo controls that used to sit in the header and filter bar.
+ * In production the role comes from the user's Dataverse security role and this item is not shown.
+ */
+function TestTools({ onClose }: { onClose: () => void }) {
+  const c = useData();
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <Modal title="Test tools" sub="Mock data only. Not shown to users once Dataverse roles are connected." icon="flow" onClose={onClose}>
+      <div className="fg">
+        <Select label="Data set" value={c.scenario.id} onChange={(v) => c.changeScenario(v)} options={c.scenarios.map((s) => [s.id, s.label] as [string, string])} />
+        <Select label="Act as (security role)" value={c.roleId} onChange={(v) => c.pickRole(v)} options={c.roles.map((r) => [r.id, r.label] as [string, string])} />
+        <label className="check wide"><input type="checkbox" aria-label="Show later-phase screens" checked={c.laterPhases} onChange={(e) => c.showLaterPhases(e.target.checked)} />Show later-phase screens (Patients, Drivers, Portfolio, Month close, Recovery planning, Integrations, Reschedule list)</label>
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <Button icon="refresh" onClick={() => { c.reset(); onClose(); }}>Reset demo</Button>
+        <Button icon="next" disabled={c.asof >= c.maxDay} onClick={() => setConfirm(true)}>Run to close</Button>
+      </div>
+      {confirm && <div className="warnbox" role="alert" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <span style={{ flex: 1 }}>Process every remaining day up to {fmtDay(c.maxDay)}{c.maxDay === 31 ? " and close December" : " (last day in this data set)"}. You can move the As-of day back afterwards.</span>
+        <Button kind="primary" onClick={() => { setConfirm(false); c.moveTo(c.maxDay); onClose(); }}>Run to {shortDay(c.maxDay)}</Button>
+      </div>}
+    </Modal>
+  );
+}
+function AsOfOnly() {
+  const c = useData();
+  return <div className="ctx"><AsOf /><div className="refresh">Last data refresh<b>{fmtDay(c.asof)}, 23:00</b></div></div>;
+}
