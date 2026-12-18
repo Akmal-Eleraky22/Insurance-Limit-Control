@@ -130,14 +130,18 @@ export interface Person {
   role: RoleKey;
   /** OPD Coordinators belong to one business unit. */
   buId?: string;
+  /** A Dataverse user that is disabled. Still shown by name on the subscriptions it is a recipient of, never offered in the picker. */
+  inactive?: boolean;
 }
 
 /**
  * Alert subscription (Settings › Alert subscriptions): ONE list for who gets which alert or summary.
- *  - instant      operational alerts as they are raised. `sendWhen` picks Warning and/or Over limit; Expected warning
- *                 and Expected over limit follow the same choice. A level scope (specialty, doctor, diagnosis) also
- *                 raises alerts for that level; a doctor makes the subscription doctor level.
+ *  - instant      operational alerts as they are raised. `sendWhen` is ONE alert type (Dataverse: a single choice of
+ *                 Warning, Over limit, Expected warning, Expected over limit); several types need several subscriptions.
+ *                 A level scope (specialty, doctor, diagnosis) also raises alerts for that level (Warning or Over limit
+ *                 only: the forecast is not calculated per level); a doctor makes the subscription doctor level.
  *  - startOfDay / endOfDay   scheduled summaries at `time`. They are messages, never alerts: not counted or acknowledged.
+ *                 Dataverse has one type, "Daily summary": a send time before 12:00 is start-of-day, otherwise end-of-day.
  * Empty (All) account, BU or group means all. Messages never carry patient details.
  */
 export type SubscriptionType = "instant" | "startOfDay" | "endOfDay";
@@ -148,9 +152,16 @@ export interface AlertSubscription {
   buId: string | "All";
   group: LimitGroup | "All";
   scope: Scope;
-  sendWhen: ("warning" | "overLimit")[];
+  /** The alert type this subscription receives. Empty for summaries. */
+  sendWhen: AlertType | "";
   /** Person ids. */
   people: string[];
+  /**
+   * Set by the edit form only: the people the form showed when it was opened. A Dataverse save compares it with the chosen
+   * people and the stored rows, so it changes only what the admin changed. Never stored, never returned by a load; when it
+   * is missing (turning a subscription on or off) the recipients are left alone.
+   */
+  peopleAtOpen?: string[];
   /** Teams chat or channel link (https://teams.microsoft.com/...). */
   teamsLink: string;
   /** Send time for summaries (HH:MM). Not used for instant alerts. */
@@ -158,6 +169,27 @@ export interface AlertSubscription {
   active: boolean;
   /** Day of the month the subscription was added: level alerts are raised from this day on. */
   fromDay: number;
+}
+
+/**
+ * The drill-down row an alert popup was opened for: the scope of the subscription it adds, what the row is called, and how
+ * the row stands today (month to date, as of the as-of day, the same figures the alert engine uses).
+ */
+export interface RowAlertDraft extends Pick<AlertSubscription, "accountId" | "buId" | "scope"> {
+  group: LimitGroup;
+  /** The row's own value ("Neurology"). */
+  name: string;
+  /** The path from the first level ("Neurology › Dr X"). */
+  path: string;
+  now: {
+    status: LimitStatus;
+    avg: number | null;
+    limit: number;
+    /** Patients (or patient-nights) a row needs before it gets a status. */
+    min: number;
+    /** False when the row has no exact figure (SQL snapshot rows above one source row). */
+    exact: boolean;
+  };
 }
 
 export interface ActionType {
@@ -174,11 +206,8 @@ export interface ActionType {
 export interface GeneralSettings {
   /** Minimum patients or nights for a drill-down row to get a status. */
   levelMin: number;
-  /** Default limit group when the app opens ("Default view"). */
+  /** Limit group the app opens on. A UI preference, not stored in Dataverse (System settings has no such row). */
   defaultGroup: LimitGroup;
-  /** Default send times offered for new summary subscriptions. */
-  startOfDayTime: string;
-  endOfDayTime: string;
   /** Charge basis confirmed (C1). Banner shows until confirmed. */
   chargeBasisConfirmed: boolean;
   /** Recovery planning assumptions (configurable, not confirmed business rules). */
@@ -245,6 +274,10 @@ export interface Setup {
   actionTypes: ActionType[];
   general: GeneralSettings;
   duplicateAttempts: DuplicateCodeAttempt[];
+  /** Rows that exist in Dataverse but could not be used (for example a rule without a limit group), one sentence each. */
+  notes?: string[];
+  /** The Dataverse users that are recipients of a subscription (names, and whether they are disabled). People are read separately; this keeps a disabled recipient visible. */
+  recipientPeople?: Person[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -386,6 +419,8 @@ export type ActionStatus = "Open" | "Acknowledged" | "In progress" | "Done" | "N
 
 export interface Action {
   id: string;
+  /** The limit rule in force when the action was created (Dataverse: Limit rule link). Set by the store. */
+  ruleId?: string;
   alertId: string | null;
   accountId: string;
   buId: string;
@@ -449,8 +484,40 @@ export interface Notification {
   body: string;
 }
 
+/**
+ * One stored Daily result (Dataverse ilc_dailystatus): the figures and statuses of one limit rule on one day.
+ * Written by a Power Automate flow, or by the Admin-only "Refresh now". The app reads them.
+ */
+export interface DailyResult {
+  ruleId: string;
+  /** Status date (yyyy-mm-dd). */
+  date: string;
+  /** When the figures were calculated (ISO date-time). */
+  lastRefresh: string;
+  count: number;
+  charge: number;
+  limit: number;
+  average: number | null;
+  headroom: number | null;
+  /** Used %, as a fraction (0.97 = 97%). */
+  used: number | null;
+  loss: number | null;
+  statusToday: LimitStatus;
+  statusExpected: LimitStatus;
+  expectedCount: number | null;
+  expectedCharge: number | null;
+  busyDay: boolean;
+}
+
 export interface Operations {
   acks: Record<string, Acknowledgement>;
+  /**
+   * Alerts stored in Dataverse (Alert table). Present only when the data set reads them from there: the alert list is
+   * then exactly these rows. Absent on mock data, where the alerts are derived from the figures.
+   */
+  alerts?: Alert[];
+  /** Daily results read from Dataverse (absent on mock data). */
+  daily?: DailyResult[];
   actions: Action[];
   /** Activity log rows written by users (Setup changes, acknowledgements, actions). System rows are derived. */
   activity: ActivityEntry[];

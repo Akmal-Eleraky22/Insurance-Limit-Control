@@ -3,13 +3,14 @@
  *   Month to date   → Warning, Over limit
  *   Forecast        → Expected warning, Expected over limit
  * One alert is raised each time a track gets worse. Every alert is open until someone acknowledges it.
- * Delivery: Alert subscriptions (one list). A subscription's Send when (Warning / Over limit) also covers the
- * matching expected type. Start-of-day and End-of-day summaries are NOT alerts: see summaries.ts.
+ * Delivery: Alert subscriptions (one list). A subscription's Send when is ONE alert type (a single choice in Dataverse):
+ * an alert goes to the subscriptions whose Send when is exactly its type. Start-of-day and End-of-day summaries are
+ * NOT alerts: see summaries.ts.
  */
 import { iso, pad, shortDay } from "../calendar";
-import { ALERT_LABEL, DOCTOR_LEVEL_ROLES, GROUP_LABEL, LIMIT_GROUPS, RANK, SAFETY, SEND_WHEN_OF, STATUS_LABEL } from "../constants";
+import { ALERT_LABEL, DOCTOR_LEVEL_ROLES, GROUP_LABEL, LIMIT_GROUPS, RANK, SAFETY, STATUS_LABEL } from "../constants";
 import { pct } from "../format";
-import type { ActivityEntry, Alert, AlertSubscription, AlertType, BusinessUnit, LimitGroup, LimitStatus, Person, Scope, Setup } from "../types";
+import type { ActivityEntry, Alert, AlertSubscription, AlertType, BusinessUnit, LimitGroup, LimitStatus, Person, RoleKey, Scope, Setup } from "../types";
 import { level } from "./drill";
 import { evaluate, ruleOn } from "./limits";
 import { ruleKey, type RuleIndex } from "./readModel";
@@ -51,8 +52,9 @@ const matches = (s: AlertSubscription, accountId: string, buId: string, group: L
 /** Alerts raised by instant subscriptions with a level scope (specialty, doctor or diagnosis). */
 export function subscriptionAlerts(setup: Setup, bus: BusinessUnit[], indexOf: IndexOf, asof: number, name: (v: string) => string): Alert[] {
   const out: Alert[] = [];
-  setup.subscriptions.filter((s) => s.active && s.type === "instant" && hasLevel(s)).forEach((s) => {
-    const scope = levelScope(s), need = s.sendWhen.includes("warning") ? 1 : 2;
+  // Level alerts follow the month-to-date status of the level, so only Warning and Over limit subscriptions raise them.
+  setup.subscriptions.filter((s) => s.active && s.type === "instant" && hasLevel(s) && (s.sendWhen === "warning" || s.sendWhen === "overLimit")).forEach((s) => {
+    const scope = levelScope(s), want: LimitStatus = s.sendWhen === "warning" ? "amber" : "red";
     const path = (["spec", "doc", "dx", "svc"] as const).filter((k) => scope[k]).map((k) => name(scope[k]!)).join(" › ");
     setup.accounts.forEach((a) => bus.forEach((b) => LIMIT_GROUPS.forEach((g) => {
       if (!matches(s, a.id, b.id, g)) return;
@@ -61,7 +63,7 @@ export function subscriptionAlerts(setup: Setup, bus: BusinessUnit[], indexOf: I
         const r = ruleOn(setup, a.id, b.id, g, iso(i));
         if (!r) { prev = "nodata"; continue; }
         const m = level(indexOf(ruleKey(a.id, b.id, g)), scope, i, r, setup.general.levelMin);
-        if (RANK[m.status] > RANK[prev] && RANK[m.status] >= need)
+        if (RANK[m.status] > RANK[prev] && m.status === want)
           out.push({ id: `AL-${s.id}-${a.id.replace("acc-", "").toUpperCase()}-${b.id.replace("bu-", "").toUpperCase()}-${g === "OPD_ER" ? "OE" : g}-${pad(i)}`, type: m.status === "red" ? "overLimit" : "warning", ruleId: r.id, accountId: a.id, buId: b.id, group: g, day: i, trigger: `${path}: now ${STATUS_LABEL[m.status]}. Average ${m.avg == null ? "—" : m.avg.toFixed(2)} against the limit of ${r.limit}.`, util: m.util, projUtil: null, subscriptionId: s.id, scope });
         prev = m.status;
       }
@@ -81,13 +83,25 @@ const severityOf = (t: AlertType) => (t === "overLimit" || t === "expectedOverLi
  */
 export function subscriptionsFor(subs: AlertSubscription[], a: Pick<Alert, "accountId" | "buId" | "group" | "type" | "subscriptionId">): AlertSubscription[] {
   return subs.filter((s) =>
-    s.active && s.type === "instant" && s.sendWhen.includes(SEND_WHEN_OF[a.type]) &&
+    s.active && s.type === "instant" && s.sendWhen === a.type &&
     (a.subscriptionId ? s.id === a.subscriptionId : !hasLevel(s) && matches(s, a.accountId, a.buId, a.group)));
 }
 
 /** People who receive an alert from a subscription. Doctor-level alerts reach only the Insurance team and OPD Coordinators. */
 export function peopleFor(s: AlertSubscription, people: Person[], doctorLevel: boolean): Person[] {
   return s.people.map((id) => people.find((p) => p.id === id)).filter((p): p is Person => !!p && (!doctorLevel || DOCTOR_LEVEL_ROLES.includes(p.role)));
+}
+
+/** The app roles behind each audience of the drill-down alert popup ("Send to"). CRM Campaign Manager has no role, so it is never offered. */
+const AUDIENCE_ROLES: Record<string, RoleKey[]> = { "Insurance team": ["admin", "analyst"], "OPD Coordinators of the BU": ["coord"], "Contact Center lead": ["cc"], Management: ["mgmt"] };
+
+/**
+ * The enabled people an audience stands for, by their app role. OPD Coordinators are those of the subscription's business
+ * unit (all of them when it is for every business unit, or when the person has no business unit).
+ */
+export function audiencePeople(audience: string, people: Person[], buId: string): Person[] {
+  const roles = AUDIENCE_ROLES[audience] || [];
+  return people.filter((p) => !p.inactive && roles.includes(p.role) && (audience !== "OPD Coordinators of the BU" || buId === "All" || !p.buId || p.buId === buId));
 }
 
 /** "To Name, Name and the Teams channel" for a subscription. */

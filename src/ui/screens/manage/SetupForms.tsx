@@ -64,7 +64,7 @@ export function AccountForm({ rec, preCode, onClose }: { rec?: Account; preCode?
       ops={() => [{ kind: "upsert", collection: "accounts", record: t }]} warn={rec && rec.active && !f.active ? "Deactivating the account stops all its rules and alerts." : null}>
       <TextInput label="Account name" value={f.name} disabled={!!rec} onChange={(v) => setF({ ...f, name: v })} />
       <TextInput label="Dotcare account code" value={f.dotcareCode} hint={codeHint} onChange={(v) => setF({ ...f, dotcareCode: v })} />
-      <Select label="Owner team" value={f.ownerTeam} onChange={(v) => setF({ ...f, ownerTeam: v })} options={["Insurance"]} />
+      {!c.live && <Select label="Owner team" value={f.ownerTeam} onChange={(v) => setF({ ...f, ownerTeam: v })} options={["Insurance"]} />}
       <Select label="Active" value={yn(f.active)} onChange={(v) => setF({ ...f, active: v === "Yes" })} options={["Yes", "No"]} />
     </SetupForm>
   );
@@ -138,15 +138,17 @@ export function RuleForm({ rec, preset, onClose }: { rec?: LimitRule; preset?: {
   const c = useData(), s = c.data.setup;
   const [f, setF] = useState<LimitRule>(rec || { id: nextId(s.rules, "LR-"), accountId: preset?.accountId ?? s.accounts[0]?.id ?? "", buId: preset?.buId ?? "All", group: preset?.group ?? "OPD_ER", limit: 0, ...s.defaults, from: "2026-12-01", to: "", status: "Active" });
   const ov = f.from ? overlap(s, f, rec?.id) : null;
+  const ovMsg = ov && (ov.buId === f.buId ? "Another rule already covers these dates. Set its Valid to first." : `Rule ${ov.id} is for ${ov.buId === "All" ? "all business units" : c.names.bu(ov.buId)} and covers the same dates. A rule for all business units cannot run alongside a rule for one business unit. Set its Valid to first, or choose the same business unit.`);
   const name = `${c.names.account(f.accountId)} · ${f.buId === "All" ? "All business units" : c.names.bu(f.buId)} · ${GROUP_LABEL[f.group]}`;
   const decimals = (v: number) => Math.round(v * 100) === v * 100;
   return (
     <SetupForm title={rec ? `Edit limit rule ${rec.id}` : "Add rule"} saveLabel="Save rule" table="Limit rule" record={`${f.id} ${name}`} old={rec} next={f} onClose={onClose}
       labels={{ accountId: "Account", buId: "Business unit", group: "Limit group", limit: "Limit per patient or night (SAR)", amber: "Warning from (% of limit)", red: "Over limit from (% of limit)", min: "Patients or nights needed for a status", rush: "Busy day above (% of a normal day)", from: "Valid from", to: "Valid to" }}
-      validate={() => [!f.accountId && "Choose an account.", !(f.limit > 0) && "Limit per patient or night must be above 0.", f.limit > 0 && !decimals(f.limit) && "Limit per patient or night has at most 2 decimals.", ...thresholdErrors(f), !f.from && "Enter Valid from.", !!f.to && f.to < f.from && "Valid to must be on or after Valid from.", ov && "Another rule already covers these dates. Set its Valid to first."]}
+      validate={() => [!f.accountId && "Choose an account.", !(f.limit > 0) && "Limit per patient or night must be above 0.", f.limit > 0 && !decimals(f.limit) && "Limit per patient or night has at most 2 decimals.", ...thresholdErrors(f), !f.from && "Enter Valid from.", !!f.to && f.to < f.from && "Valid to must be on or after Valid from.", ovMsg]}
       ops={() => [{ kind: "upsert", collection: "rules", record: f }]}>
       <Select label="Account" value={f.accountId} onChange={(v) => setF({ ...f, accountId: v })} options={s.accounts.map((a) => [a.id, a.name] as [string, string])} />
-      <Select label="Business unit" value={f.buId} onChange={(v) => setF({ ...f, buId: v })} options={[["All", "All business units"] as [string, string]].concat(c.data.bus.map((b) => [b.id, b.name] as [string, string]))} />
+      <Select label="Business unit" value={f.buId} onChange={(v) => setF({ ...f, buId: v })} options={[["All", c.live ? "All business units (ALL)" : "All business units"] as [string, string]].concat(c.live ? [] : c.data.bus.map((b) => [b.id, b.name] as [string, string]))}
+        hint={c.live ? "ALL applies to any business unit. The SQL source has no business unit." : "ALL applies to any business unit and cannot overlap a rule for one business unit."} />
       <Field wide label="Limit group"><div className="checks" role="radiogroup" aria-label="Limit group">{LIMIT_GROUPS.map((g) => <label key={g} className="check"><input type="radio" name="limit-group" checked={f.group === g} onChange={() => setF({ ...f, group: g })} />{g === "OPD_ER" ? "OPD & ER (one shared limit, per unique patient)" : `${GROUP_LABEL[g]} (own limit, per patient-night)`}</label>)}</div></Field>
       <NumberInput label="Limit per patient or night (SAR)" hint={GROUP_UNIT[f.group] === "night" ? `Per ${GROUP_LABEL[f.group]} patient-night` : "Per unique patient across OPD and ER"} value={f.limit || ""} step={0.01} onChange={(v) => setF({ ...f, limit: n0(v) })} />
       <NumberInput label="Patients or nights needed for a status" hint="Below this, the status shows Not enough data." value={f.min} onChange={(v) => setF({ ...f, min: n0(v) })} />
@@ -177,6 +179,7 @@ export function ThresholdForm({ rec, onClose }: { rec?: LimitRule; onClose: () =
 
 export function TypeForm({ rec, onClose }: { rec?: ActionType; onClose: () => void }) {
   const c = useData();
+  const scopeFields: ScopeField[] = c.live ? ["spec", "dx", "doc"] : ["spec", "dx", "doc", "svc"];
   const [f, setF] = useState<ActionType>(rec || { id: nextId(c.data.setup.actionTypes, "AT-"), name: "", owner: TEAMS[0], scope: ["spec"], direction: "Both", dueDays: 3, segment: false, active: true });
   return (
     <SetupForm title={rec ? "Edit action type" : "Add action type"} table="Action type" record={f.name || "New type"} labels={{ name: "Name", owner: "Owner team", scope: "Scope fields", direction: "Direction", dueDays: "Default due days", active: "Active" }} old={rec} next={f} onClose={onClose}
@@ -186,27 +189,28 @@ export function TypeForm({ rec, onClose }: { rec?: ActionType; onClose: () => vo
       <Select label="Direction allowed" value={f.direction} onChange={(v) => setF({ ...f, direction: v as ActionType["direction"] })} options={["Both", "Increase", "Decrease"]} />
       <NumberInput label="Default due days" value={f.dueDays} onChange={(v) => setF({ ...f, dueDays: n0(v) })} />
       <Select label="Active" value={yn(f.active)} onChange={(v) => setF({ ...f, active: v === "Yes" })} options={["Yes", "No"]} />
-      <Field wide label="Scope fields allowed"><div className="checks">{(["spec", "dx", "doc", "svc"] as ScopeField[]).map((k) => <label key={k} className="check"><input type="checkbox" checked={f.scope.includes(k)} onChange={(e) => setF({ ...f, scope: (["spec", "dx", "doc", "svc"] as ScopeField[]).filter((q) => (q === k ? e.target.checked : f.scope.includes(q))) })} />{FIELD[k]}</label>)}</div></Field>
+      <Field wide label="Scope fields allowed"><div className="checks">{scopeFields.map((k) => <label key={k} className="check"><input type="checkbox" checked={f.scope.includes(k)} onChange={(e) => setF({ ...f, scope: scopeFields.filter((q) => (q === k ? e.target.checked : f.scope.includes(q))) })} />{FIELD[k]}</label>)}</div>{c.live && <span className="note">Service is not offered: Dataverse keeps specialty, diagnosis and doctor only.</span>}</Field>
     </SetupForm>
   );
 }
 
 /** One row of System settings, edited on its own (label, value, Edit). */
-export type SettingKey = "levelMin" | "defaultGroup" | "startOfDayTime" | "endOfDayTime" | "forecastMethod";
+export type SettingKey = "levelMin" | "defaultGroup" | "forecastMethod";
 export const SETTING_LABEL: Record<SettingKey, string> = {
-  levelMin: "Minimum patients for a drill-down row status", defaultGroup: "Default view", startOfDayTime: "Start-of-day summary default time",
-  endOfDayTime: "End-of-day summary default time", forecastMethod: "Month-end forecast method",
+  levelMin: "Minimum patients for a drill-down row status", defaultGroup: "Default view", forecastMethod: "Month-end forecast method",
 };
+/** Settings that live data keeps in this session only (not in Dataverse): the default view is a preference and the forecast method is not defined yet. */
+export const SESSION_ONLY_SETTINGS: SettingKey[] = ["defaultGroup", "forecastMethod"];
 export function SettingForm({ k, onClose }: { k: SettingKey; onClose: () => void }) {
   const c = useData(), o = c.data.setup.general;
   const [f, setF] = useState<GeneralSettings>(o);
+  const sessionOnly = c.live && SESSION_ONLY_SETTINGS.includes(k);
   return (
     <SetupForm title={`Edit ${SETTING_LABEL[k].toLowerCase()}`} table="System settings" record={SETTING_LABEL[k]} labels={{ [k]: SETTING_LABEL[k] }} old={o} next={f} onClose={onClose}
-      validate={() => [k === "levelMin" && !(Number.isInteger(f.levelMin) && f.levelMin >= 1) && "Enter a whole number of 1 or more.", (k === "startOfDayTime" || k === "endOfDayTime") && !f[k] && "Enter a time."]}
-      ops={() => [{ kind: "singleton", name: "general", value: f }]}>
+      validate={() => [k === "levelMin" && !(Number.isInteger(f.levelMin) && f.levelMin >= 1) && "Enter a whole number of 1 or more."]}
+      ops={() => [{ kind: "singleton", name: "general", value: f }]} warn={sessionOnly ? "This setting is not stored in Dataverse. It is kept for this session only." : null}>
       {k === "levelMin" && <NumberInput label={SETTING_LABEL[k]} value={f.levelMin} onChange={(v) => setF({ ...f, levelMin: n0(v) })} />}
       {k === "defaultGroup" && <Select label={SETTING_LABEL[k]} value={f.defaultGroup} onChange={(v) => setF({ ...f, defaultGroup: v as LimitGroup })} options={LIMIT_GROUPS.map((g) => [g, `${GROUP_LABEL[g]} · month to date`] as [string, string])} />}
-      {(k === "startOfDayTime" || k === "endOfDayTime") && <TextInput type="time" label={SETTING_LABEL[k]} value={f[k]} onChange={(v) => setF({ ...f, [k]: v })} hint="Offered when a summary subscription is added." />}
       {k === "forecastMethod" && <Select label={SETTING_LABEL[k]} value={f.forecastMethod} onChange={(v) => setF({ ...f, forecastMethod: v as GeneralSettings["forecastMethod"] })} options={[["trailing7", "Pace of the last 7 days"], ["monthToDate", "Month-to-date run rate"]]} />}
     </SetupForm>
   );

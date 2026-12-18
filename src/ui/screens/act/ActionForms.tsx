@@ -40,7 +40,7 @@ export function ActionForm({ pre, onClose }: { pre: Partial<Action> & { level?: 
         {t && t.segment && <Select label="Patient segment" value={f.segment} onChange={(v) => setF({ ...f, segment: v })} options={CAMPAIGN_SEGMENTS} />}
         {t && !pre.level && t.scope.filter((k) => c.perms.cuts.includes(k) || k === "svc").map((k) => <Select key={k} label={`${FIELD[k]} (optional)`} value={f.scope[k] || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, [k]: v || undefined } })} options={[["", "Any"] as [string, string]].concat(opts(k).map((o) => [o, valName(o)] as [string, string]))} />)}
         <TextInput label="Owner team" value={t ? t.owner : ""} onChange={() => undefined} disabled />
-        <TextInput label="Assigned to (optional)" value={f.assigned} onChange={(v) => setF({ ...f, assigned: v })} />
+        <TextInput label="Assigned to (optional)" value={f.assigned} onChange={(v) => setF({ ...f, assigned: v })} hint={c.live ? "Full name of a Dataverse user, exactly as it appears there." : undefined} />
         <TextInput label="Due date" type="date" value={f.due} onChange={(v) => setF({ ...f, due: v })} />
       </div>
       {f.direction === "Increase" && <p className="note">Campaigns go only to patients with a genuine care need.</p>}
@@ -55,7 +55,7 @@ export function ActionUpdate({ a, onClose }: { a: Action; onClose: () => void })
     <Modal title={`Update ${a.id}`} sub={a.type} onClose={onClose} foot={<Button kind="primary" onClick={() => { c.updateAction(a.id, { status, note: note.trim(), assigned: who.trim() }); onClose(); }}>Save</Button>}>
       <Safety />
       <Field label="Status"><div className="qchips">{ACTION_STATUSES.map((s) => <button key={s} type="button" className="qchip" aria-pressed={s === status} onClick={() => setS(s)}>{s}</button>)}</div></Field>
-      {c.perms.createAction && <TextInput label="Assigned to" value={who} onChange={setW} />}
+      {c.perms.createAction && <TextInput label="Assigned to" value={who} onChange={setW} hint={c.live ? "Full name of a Dataverse user, exactly as it appears there." : undefined} />}
       <Field label="Outcome note"><textarea className="textarea" aria-label="Outcome note" rows={3} value={note} onChange={(e) => setN(e.target.value)} /></Field>
       <div><b style={{ fontSize: 13.5 }}>Status history</b>{a.history.map((h, i) => <p className="note" key={i}>{h.at}: {h.status} ({h.by})</p>)}</div>
     </Modal>

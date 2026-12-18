@@ -2,13 +2,15 @@
  * Dataverse table registry.
  *
  * ONLY names that have been confirmed are filled in. Everything else is `null` on purpose.
- * The ilc_ names below were read from the Insurance Limit Control solution in "DT New" on 18 Dec 2026
- * (see docs/DATAVERSE-SOLUTION-REVIEW.md). "existing" means the table is there but the app does not use it
- * yet: its columns still change per the review, so its service is generated only after that.
+ * The ilc_ names were read from the Insurance Limit Control solution in "DT New" and the services were generated with
+ * `pac code add-data-source -a dataverse -t <logicalName>` (src/generated, never edited by hand).
+ * "connected" means a repository in src/data/dataverse reads (and where allowed writes) the table in the Power Apps host.
+ * Live Dataverse data is used only for the "SQL snapshots" data set inside the host; everywhere else the mock is used.
  *
  * When a table is ready: fill in its entry, add it with
- *   pa app add data-source --connector dataverse --table <logicalName>
+ *   pac code add-data-source -a dataverse -t <logicalName>
  * then implement the matching repository in src/data/dataverse and flip src/config/dataSources.ts.
+ * Never invent a logical name for a table that is still being created.
  */
 export interface TableRef {
   /** What the app uses the table for. */
@@ -34,7 +36,7 @@ export const DATAVERSE_TABLES: Record<string, TableRef> = {
     status: "connected",
   },
   systemUser: {
-    purpose: "Signed-in user: its security roles (systemuserroles_association) and teams (teammembership_association). Decides the app role.",
+    purpose: "Signed-in user: its security roles (systemuserroles_association) and teams (teammembership_association). Decides the app role. Also the people picker of Alert subscriptions (enabled users only, read only) and the target of a recipient's lookup. Never written.",
     logicalName: "systemuser",
     features: ["Security roles", "B7"],
     status: "connected",
@@ -58,18 +60,20 @@ export const DATAVERSE_TABLES: Record<string, TableRef> = {
     features: [],
     status: "superseded",
   },
-  account: { purpose: "Insurance account with its Dotcare code", logicalName: null, features: ["01"], status: "being-created" },
-  limitRule: { purpose: "Limit per account, BU (or all) and limit group, with Warning from, Over limit from, patients or nights needed, Busy day above and validity dates", logicalName: "ilc_limitrule", features: ["02", "03"], status: "existing" },
-  alertSubscription: { purpose: "Alert subscriptions: instant alerts (Send when Warning / Over limit, expected types follow) and Start-of-day / End-of-day summaries, with scope (account, BU, group, specialty, doctor, diagnosis), people, Teams link, send time and Active", logicalName: null, features: ["B4b"], status: "being-created" },
-  actionType: { purpose: "List of actions people can choose from", logicalName: "ilc_actiontype", features: ["05"], status: "existing" },
-  generalSetting: { purpose: "System settings: drill-down minimum, default view, summary default times, forecast method, charge basis (C1)", logicalName: "ilc_generalsetting", features: ["B4c"], status: "existing" },
-  activityLog: { purpose: "Activity log: rule, setting and subscription changes (old and new value), alerts raised and acknowledged, actions, messages sent. Read only.", logicalName: "ilc_changelog", features: ["B4d"], status: "existing" },
-  dotcareCodeMapping: { purpose: "Dotcare code for BUs, departments and care units, with the record each maps to", logicalName: null, features: ["Mapping", "Daily unmapped check"], status: "being-created" },
+  account: { purpose: "Insurance account. Only accounts with a Dotcare account code (ilc_dotcareaccountcode) are used; the other columns of the shared Account table are ignored. Owner team has no column.", logicalName: "account", features: ["01"], status: "connected" },
+  limitRule: { purpose: "Limit per account, business unit code (ALL = any business unit) and limit group, with Warning from, Over limit from, patients or nights needed, Busy day above and validity dates. Rules without a limit group or business unit code are skipped and listed.", logicalName: "ilc_limitrule", features: ["02", "03"], status: "connected" },
+  alertSubscription: { purpose: "Alert subscriptions: instant alerts (Send when is ONE alert type) and Daily summaries (send time before 12:00 = start of day), with scope (account, BU, group, specialty, doctor, diagnosis, level), Teams link and send time. People are the rows of alertSubscriptionRecipient.", logicalName: "ilc_alertsubscription", features: ["B4b"], status: "connected" },
+  alertSubscriptionRecipient: { purpose: "Recipients of a subscription: one row per person per subscription (alternate key), with a lookup to Alert subscription and a lookup to User. The primary column is an autonumber (SR-0001). Restrict Delete: a subscription's rows are deleted before the subscription. The many-to-many with users is not used.", logicalName: "ilc_subscriptionrecipient", features: ["B4b"], status: "connected" },
+  actionType: { purpose: "List of actions people can choose from (owner team, direction, default due days). Scope Service and Segment have no column.", logicalName: "ilc_actiontype", features: ["05"], status: "connected" },
+  generalSetting: { purpose: "System settings as key and value rows: DrillDownMinimum, DefaultWarningFrom, DefaultOverLimitFrom, DefaultMinimumSample, DefaultBusyDay, ChargeBasisConfirmed. The default view, forecast method and patient reference are kept in the session only.", logicalName: "ilc_generalsetting", features: ["B4c"], status: "connected" },
+  activityLog: { purpose: "Activity log: rule, setting and subscription changes (old and new value), alerts raised and acknowledged, actions, messages sent. The app appends rows; it never edits or deletes them.", logicalName: "ilc_changelog", features: ["B4d"], status: "connected" },
+  dotcareCodeMapping: { purpose: "Dotcare code for BUs and care units, with the record each maps to. Department codes are in departmentGroup. No table yet, so BU and care-unit mappings stay in the session.", logicalName: null, features: ["Mapping", "Daily unmapped check"], status: "being-created" },
+  departmentGroup: { purpose: "Department code from the source and the limit group its charges count toward (OPD & ER, INP, ICU).", logicalName: "ilc_departmentgroup", features: ["Mapping"], status: "connected" },
   careUnit: { purpose: "Care unit (clinic, ER, ward, ICU) with its Dotcare unit code and department", logicalName: null, features: ["INP/ICU attribution"], status: "being-created" },
-  dailyStatus: { purpose: "Result per limit rule per day", logicalName: "ilc_dailystatus", features: ["10", "11", "12"], status: "existing" },
-  alert: { purpose: "Alert created when a status gets worse; AcknowledgedBy / AcknowledgedOn (open until acknowledged, no Needs acknowledgement field)", logicalName: "ilc_alert", features: ["30", "B8"], status: "existing" },
-  action: { purpose: "Task for a team with due date, progress and average before and after", logicalName: "ilc_action", features: ["31", "32"], status: "existing" },
-  rescheduleItem: { purpose: "Coordinator decision on one appointment with the clinical reason", logicalName: "ilc_rescheduleitem", features: ["33"], status: "existing" },
+  dailyStatus: { purpose: "Result per limit rule per day. Read by the app. Written by a Power Automate flow, or by the Admin-only Refresh now.", logicalName: "ilc_dailystatus", features: ["10", "11", "12"], status: "connected" },
+  alert: { purpose: "Alert raised for a Daily result (Event: Warning, Over limit, Expected warning, Expected over limit). Acknowledged by / on: open until acknowledged. Read by the app; the app writes only the acknowledgement (and Refresh now).", logicalName: "ilc_alert", features: ["30", "B8"], status: "connected" },
+  action: { purpose: "Task for a team with due date, status, assigned user and outcome", logicalName: "ilc_action", features: ["31", "32"], status: "connected" },
+  rescheduleItem: { purpose: "Coordinator decision on one appointment. The table was deleted from the solution (17 Dec data model): reschedule items stay in the session.", logicalName: null, features: ["33"], status: "superseded" },
   unmappedCode: { purpose: "Daily list of incoming Dotcare codes not found in Setup", logicalName: null, features: ["Daily unmapped check"], status: "being-created" },
   monthClose: { purpose: "Frozen month figures (Phase 2)", logicalName: null, features: ["50"], status: "being-created" },
   recoveryPlan: { purpose: "Approved recovery plan versions and saved scenarios", logicalName: null, features: ["Recovery planning"], status: "being-created" },

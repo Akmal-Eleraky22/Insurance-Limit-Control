@@ -1,0 +1,257 @@
+/**
+ * Operations from Dataverse: Daily results, Alerts (with their acknowledgement), Actions and the Activity log.
+ *
+ *   ilc_dailystatus  Daily result: one row per limit rule and status date. READ by the app. Written by a Power Automate
+ *                    flow, or by the Admin-only "Refresh now" (refreshNow below), never as a side effect of opening a screen.
+ *   ilc_alert        Alert: read; the app writes only the acknowledgement (Acknowledged by / on). Rows are created by the
+ *                    flow or by "Refresh now".
+ *   ilc_action       Action: read and written by the app (create, status, owner, outcome).
+ *   ilc_changelog    Activity log: read, and rows are written for what people do in the app.
+ *
+ * Lookups are written with @odata.bind. Rows whose limit rule cannot be found in Setup (for example sample rows that
+ * point to a rule that is not shown) are left out, never guessed. Patient-level and later-phase records (reschedule items,
+ * next-month requests, notifications, month close) have no table and are kept for the session only.
+ */
+import { DIM, iso, isoToDay, shortDay } from "../../domain/calendar";
+import { ALERT_LABEL } from "../../domain/constants";
+import { hasLevel, levelScope } from "../../domain/engine/alerts";
+import type { Acknowledgement, Action, ActivityEntry, ActivityEvent, Alert, DailyResult, LimitRule, Notification, NextMonthRequest, Operations, RescheduleItem, Scope, MonthCloseSnapshot } from "../../domain/types";
+import type { Ilc_actionsBase } from "../../generated/models/Ilc_actionsModel";
+import type { Ilc_alertsBase } from "../../generated/models/Ilc_alertsModel";
+import type { Ilc_changelogsBase } from "../../generated/models/Ilc_changelogsModel";
+import type { Ilc_dailystatusesBase } from "../../generated/models/Ilc_dailystatusesModel";
+import { Ilc_actionsService } from "../../generated/services/Ilc_actionsService";
+import { Ilc_alertsService } from "../../generated/services/Ilc_alertsService";
+import { Ilc_changelogsService } from "../../generated/services/Ilc_changelogsService";
+import { Ilc_dailystatusesService } from "../../generated/services/Ilc_dailystatusesService";
+import { SystemusersService } from "../../generated/services/SystemusersService";
+import type { OperationsRepository, RefreshAlert, RefreshOutcome } from "../repositories";
+import { ACTION_DIRECTION, ACTION_OWNER, ACTION_STATUS, ALERT_EVENT, BUSY_DAY, STATUS_EXPECTED, STATUS_TODAY } from "./choices";
+import { IdMap, asBase, bind, currentSystemUser, dateOnly, friendly, isGuid, must, num, numOrNull, readAll, stampOf, text, trunc } from "./common";
+import type { DataverseSetupRepository } from "./setupDataverse";
+
+const inMonth = (day: number) => day >= 1 && day <= DIM;
+/** "17 Dec 14:05": the display time of a stored time stamp, and its day of the monitored month. */
+function when(stamp: unknown): { at: string; day: number; time: string } | null {
+  const s = stampOf(stamp);
+  if (!s) return null;
+  const day = isoToDay(s.date);
+  return { at: `${shortDay(Math.min(Math.max(day, 1), DIM))} ${s.time}`, day, time: s.time };
+}
+const escapeOData = (v: string) => v.replace(/'/g, "''");
+
+export class DataverseOperationsRepository implements OperationsRepository {
+  private readonly alertIds = new IdMap("ALT-");
+  private readonly actionIds = new IdMap("ACT-");
+  /** Later-phase records without a table: kept for the session, like the mock. */
+  private session: Pick<Operations, "resched" | "nextMonthRequests" | "notes" | "monthClose"> = { resched: {}, nextMonthRequests: {}, notes: [], monthClose: null };
+
+  constructor(private readonly setup: DataverseSetupRepository) {}
+
+  /* ---------------- read ---------------- */
+
+  private async userNames(ids: (string | null | undefined)[]): Promise<Map<string, string>> {
+    const want = [...new Set(ids.filter(isGuid))];
+    const out = new Map<string, string>();
+    for (let i = 0; i < want.length; i += 40) {
+      const chunk = want.slice(i, i + 40);
+      const rows = await readAll("Users", (o) => SystemusersService.getAll(o), { select: ["systemuserid", "fullname"], filter: chunk.map((id) => `systemuserid eq ${id}`).join(" or ") });
+      rows.forEach((u) => out.set(u.systemuserid, text(u.fullname)));
+    }
+    return out;
+  }
+
+  async load(): Promise<Operations> {
+    const setup = await this.setup.current();
+    const rules = new Map(setup.rules.map((r) => [r.id, r] as const));
+    const subs = new Map(setup.subscriptions.map((s) => [s.id, s] as const));
+    const ruleOf = (guid: string | undefined | null): LimitRule | undefined => (guid ? rules.get(this.setup.ruleIds.show(guid)) : undefined);
+
+    const [dailyRows, alertRows, actionRows, logRows] = await Promise.all([
+      readAll("Daily results", (o) => Ilc_dailystatusesService.getAll(o), { select: ["ilc_dailystatusid", "_ilc_limitruleid_value", "ilc_statusdate", "ilc_lastrefresh", "ilc_patientsornights", "ilc_charge", "ilc_limitamount", "ilc_average", "ilc_headroom", "ilc_utilizationpercent", "ilc_loss", "ilc_statustodayst", "ilc_statusexpected", "ilc_expectedpatientsornightsatmonthend", "ilc_expectedcharge", "ilc_isrushday"], filter: "statecode eq 0" }),
+      readAll("Alerts", (o) => Ilc_alertsService.getAll(o), { select: ["ilc_alertid", "ilc_alertname", "_ilc_dailystatusid_value", "_ilc_alertsubscriptionid_value", "ilc_alertdate", "ilc_severity", "ilc_triggertext", "_ilc_ackby_value", "ilc_ackon"], filter: "statecode eq 0" }),
+      readAll("Actions", (o) => Ilc_actionsService.getAll(o), { select: ["ilc_actionid", "ilc_actionname", "_ilc_limitruleid_value", "_ilc_actiontypeid_value", "_ilc_alertid_value", "ilc_specialtyid", "ilc_doctorid", "ilc_diagnosiscode", "ilc_direction", "ilc_ownerteam", "_ilc_assignedto_value", "ilc_duedate", "ilc_status", "ilc_outcome", "ilc_averagebefore", "createdon", "_createdby_value"], filter: "statecode eq 0" }),
+      readAll("Activity log", (o) => Ilc_changelogsService.getAll(o), { select: ["ilc_changelogid", "ilc_tablename", "ilc_recordid", "ilc_fieldname", "ilc_oldvalue", "ilc_newvalue", "_ilc_changedby_value", "ilc_changedon", "ilc_eventtype", "ilc_note", "createdon"], orderBy: ["createdon desc"], top: 3000 }),
+    ]);
+    const names = await this.userNames([...alertRows.map((r) => r._ilc_ackby_value), ...actionRows.flatMap((r) => [r._ilc_assignedto_value, r._createdby_value]), ...logRows.map((r) => r._ilc_changedby_value)]);
+    const who = (guid: string | undefined | null, fallback: string) => (guid && names.get(guid)) || fallback;
+
+    const daily: DailyResult[] = [];
+    const dailyByGuid = new Map<string, { result: DailyResult; rule: LimitRule }>();
+    dailyRows.forEach((r) => {
+      const rule = ruleOf(r._ilc_limitruleid_value), date = dateOnly(r.ilc_statusdate);
+      if (!rule || !date) return;
+      const used = numOrNull(r.ilc_utilizationpercent);
+      const result: DailyResult = {
+        ruleId: rule.id, date, lastRefresh: text(r.ilc_lastrefresh), count: num(r.ilc_patientsornights), charge: num(r.ilc_charge), limit: num(r.ilc_limitamount) || rule.limit,
+        average: numOrNull(r.ilc_average), headroom: numOrNull(r.ilc_headroom), used: used == null ? null : used / 100, loss: numOrNull(r.ilc_loss),
+        statusToday: STATUS_TODAY.value(r.ilc_statustodayst) ?? "nodata", statusExpected: STATUS_EXPECTED.value(r.ilc_statusexpected) ?? "nodata",
+        expectedCount: numOrNull(r.ilc_expectedpatientsornightsatmonthend), expectedCharge: numOrNull(r.ilc_expectedcharge), busyDay: BUSY_DAY.value(r.ilc_isrushday) === "yes",
+      };
+      daily.push(result);
+      dailyByGuid.set(r.ilc_dailystatusid, { result, rule });
+    });
+
+    const alerts: Alert[] = [];
+    const acks: Record<string, Acknowledgement> = {};
+    alertRows.forEach((r) => {
+      const link = dailyByGuid.get(r._ilc_dailystatusid_value || ""), type = ALERT_EVENT.value(r.ilc_severity), date = dateOnly(r.ilc_alertdate);
+      if (!link || !type || !date) return;
+      const day = isoToDay(date);
+      if (!inMonth(day)) return;
+      const id = this.alertIds.show(r.ilc_alertid, r.ilc_alertname), { result: d, rule } = link;
+      const sub = r._ilc_alertsubscriptionid_value ? subs.get(this.setup.subscriptionIds.show(r._ilc_alertsubscriptionid_value)) : undefined;
+      const projected = d.expectedCount && d.expectedCharge != null && rule.limit > 0 ? d.expectedCharge / (d.expectedCount * rule.limit) : null;
+      alerts.push({
+        id, type, ruleId: rule.id, accountId: rule.accountId, buId: rule.buId, group: rule.group, day, trigger: text(r.ilc_triggertext), util: d.used, projUtil: projected,
+        ...(sub ? { subscriptionId: sub.id, ...(hasLevel(sub) ? { scope: levelScope(sub) } : {}) } : {}),
+      });
+      const ack = when(r.ilc_ackon);
+      if (ack) acks[id] = { by: who(r._ilc_ackby_value, "Someone"), at: ack.at, day: Math.min(Math.max(ack.day, 1), DIM) };
+    });
+
+    const actions: Action[] = [];
+    actionRows.forEach((r) => {
+      const rule = ruleOf(r._ilc_limitruleid_value), type = setup.actionTypes.find((t) => t.id === r._ilc_actiontypeid_value), status = ACTION_STATUS.value(r.ilc_status);
+      if (!rule || !type || !status) return;
+      const dir = ACTION_DIRECTION.value(r.ilc_direction) ?? "Either", created = when(r.createdon);
+      const scope: Scope = {};
+      if (text(r.ilc_specialtyid).trim()) scope.spec = text(r.ilc_specialtyid).trim();
+      if (text(r.ilc_doctorid).trim()) scope.doc = text(r.ilc_doctorid).trim();
+      if (text(r.ilc_diagnosiscode).trim()) scope.dx = text(r.ilc_diagnosiscode).trim();
+      actions.push({
+        id: this.actionIds.show(r.ilc_actionid, r.ilc_actionname), ruleId: rule.id, alertId: r._ilc_alertid_value ? this.alertIds.show(r._ilc_alertid_value) : null,
+        accountId: rule.accountId, buId: rule.buId, group: rule.group, type: type.name, owner: ACTION_OWNER.value(r.ilc_ownerteam) ?? type.owner, scope,
+        direction: dir === "Either" ? "" : dir, segment: "", assigned: who(r._ilc_assignedto_value, ""), due: dateOnly(r.ilc_duedate) || "", status, note: text(r.ilc_outcome),
+        createdDay: created ? Math.min(Math.max(created.day, 1), DIM) : 1, before: numOrNull(r.ilc_averagebefore),
+        history: [{ status, by: who(r._createdby_value, "—"), at: created?.at || "—" }],
+      });
+    });
+
+    const activity: ActivityEntry[] = [];
+    logRows.forEach((r) => {
+      const t = when(r.ilc_changedon || r.createdon);
+      if (!t || !inMonth(t.day)) return;
+      const recordType = text(r.ilc_tablename);
+      activity.push({
+        at: t.at, day: t.day, time: t.time, user: who(r._ilc_changedby_value, "System"), event: text(r.ilc_eventtype) as ActivityEvent, recordType, record: text(r.ilc_recordid),
+        field: text(r.ilc_fieldname), old: text(r.ilc_oldvalue), new: text(r.ilc_newvalue), note: text(r.ilc_note),
+        ...(recordType === "Alert subscription" ? { subscriptionId: text(r.ilc_recordid) } : {}),
+      });
+    });
+
+    return structuredClone({ acks, alerts, daily, actions, activity, ...this.session });
+  }
+
+  /* ---------------- write ---------------- */
+
+  async acknowledge(alertId: string, _ack: Acknowledgement): Promise<void> {
+    const guid = this.alertIds.guid(alertId);
+    if (!guid) throw new Error("This alert is not stored in Dataverse, so it cannot be acknowledged.");
+    const me = await currentSystemUser();
+    must("Alert", await Ilc_alertsService.update(guid, asBase<Ilc_alertsBase>({ ilc_ackon: new Date().toISOString(), "ilc_AckBy@odata.bind": bind("systemusers", me.id) })));
+  }
+
+  /** The systemuser a name belongs to. The action form has a free-text "Assigned to", so the name must match a user exactly. */
+  private async userByName(name: string): Promise<string> {
+    const rows = await readAll("Users", (o) => SystemusersService.getAll(o), { select: ["systemuserid", "fullname"], filter: `fullname eq '${escapeOData(name)}' and isdisabled eq false`, top: 2 });
+    if (rows.length !== 1) throw new Error(rows.length ? `More than one user is named "${name}". Leave Assigned to empty or ask an admin.` : `No user named "${name}" was found. Enter the full name exactly as it is in Dataverse, or leave it empty.`);
+    return rows[0].systemuserid;
+  }
+
+  async upsertAction(a: Action): Promise<void> {
+    const setup = await this.setup.current();
+    const type = setup.actionTypes.find((t) => t.name === a.type);
+    const ruleGuid = this.setup.ruleIds.guid(a.ruleId);
+    if (!type || !isGuid(type.id)) throw new Error(`The action type "${a.type}" is not in Dataverse.`);
+    if (!ruleGuid) throw new Error("This action has no limit rule in force on its date, so it cannot be saved.");
+    const alertGuid = a.alertId ? this.alertIds.guid(a.alertId) : undefined;
+    const assigned = a.assigned.trim() ? await this.userByName(a.assigned.trim()) : null;
+    const fields = asBase<Ilc_actionsBase>({
+      ilc_actionname: trunc(`${a.type}`, 850), "ilc_LimitRuleID@odata.bind": bind("ilc_limitrules", ruleGuid), "ilc_ActionTypeID@odata.bind": bind("ilc_actiontypes", type.id),
+      "ilc_AlertID@odata.bind": alertGuid ? bind("ilc_alerts", alertGuid) : null, "ilc_AssignedTo@odata.bind": assigned ? bind("systemusers", assigned) : null,
+      ilc_specialtyid: a.scope.spec ?? null, ilc_doctorid: a.scope.doc ?? null, ilc_diagnosiscode: a.scope.dx ?? null,
+      ilc_direction: ACTION_DIRECTION.code(a.direction === "" ? "Either" : a.direction), ilc_ownerteam: ACTION_OWNER.code(a.owner), ilc_duedate: a.due,
+      ilc_status: ACTION_STATUS.code(a.status), ilc_outcome: a.note ? trunc(a.note, 4000) : null, ilc_averagebefore: a.before,
+    });
+    const guid = this.actionIds.guid(a.id);
+    if (guid) { must("Action", await Ilc_actionsService.update(guid, fields)); return; }
+    // A new row: lookups that are empty are simply not sent.
+    const create = { ...fields } as Record<string, unknown>;
+    ["ilc_AlertID@odata.bind", "ilc_AssignedTo@odata.bind", "ilc_specialtyid", "ilc_doctorid", "ilc_diagnosiscode", "ilc_outcome", "ilc_averagebefore"].forEach((k) => { if (create[k] == null) delete create[k]; });
+    const made = must("Action", await Ilc_actionsService.create(create as unknown as Ilc_actionsBase));
+    this.actionIds.adopt(made.ilc_actionid, a.id);
+  }
+
+  async appendActivity(entries: ActivityEntry[]): Promise<void> {
+    if (!entries.length) return;
+    const me = await currentSystemUser(), now = new Date().toISOString();
+    for (const e of entries) {
+      must("Activity log", await Ilc_changelogsService.create(asBase<Ilc_changelogsBase>({
+        ilc_changelogname: trunc(`${e.event} · ${e.record}`, 850), ilc_tablename: trunc(e.recordType, 100), ilc_recordid: trunc(e.record, 100), ilc_fieldname: trunc(e.field, 100),
+        ilc_oldvalue: trunc(e.old, 4000), ilc_newvalue: trunc(e.new, 4000), ilc_eventtype: trunc(e.event, 100), ilc_note: trunc(e.note, 4000), ilc_changedon: now,
+        "ilc_ChangedBy@odata.bind": bind("systemusers", me.id),
+      })));
+    }
+  }
+
+  /**
+   * "Refresh now" (Admin only): store the Daily results of a day and the alerts that day raised.
+   * A Daily result is one row per limit rule and status date: it is updated when it exists and created otherwise (the
+   * SDK has no upsert call, so the existing row is looked up first; a duplicate-key answer is retried as an update).
+   * An alert is created only when no row exists with the same Daily result, event and subscription.
+   */
+  async refreshNow(daily: DailyResult[], alerts: RefreshAlert[]): Promise<RefreshOutcome> {
+    await this.setup.current();
+    const guidOfRule = (id: string) => { const g = this.setup.ruleIds.guid(id); if (!g) throw new Error(`Limit rule ${id} is not in Dataverse.`); return g; };
+    const index = async () => {
+      const rows = await readAll("Daily results", (o) => Ilc_dailystatusesService.getAll(o), { select: ["ilc_dailystatusid", "_ilc_limitruleid_value", "ilc_statusdate"], filter: "statecode eq 0" });
+      return new Map<string, string>(rows.map((r) => [`${r._ilc_limitruleid_value}|${dateOnly(r.ilc_statusdate)}`, String(r.ilc_dailystatusid)] as [string, string]));
+    };
+    let dailyIndex = await index();
+    const now = new Date().toISOString();
+    for (const d of daily) {
+      const ruleGuid = guidOfRule(d.ruleId), key = `${ruleGuid}|${d.date}`;
+      const fields = asBase<Ilc_dailystatusesBase>({
+        ilc_dailystatusname: trunc(`${d.ruleId} · ${d.date}`, 850), "ilc_LimitRuleID@odata.bind": bind("ilc_limitrules", ruleGuid), ilc_statusdate: d.date, ilc_lastrefresh: now,
+        ilc_patientsornights: Math.round(d.count), ilc_charge: d.charge, ilc_limitamount: d.limit, ilc_average: d.average, ilc_headroom: d.headroom,
+        ilc_utilizationpercent: d.used == null ? null : d.used * 100, ilc_loss: d.loss, ilc_statustodayst: STATUS_TODAY.code(d.statusToday), ilc_statusexpected: STATUS_EXPECTED.code(d.statusExpected),
+        ilc_expectedpatientsornightsatmonthend: d.expectedCount == null ? null : Math.round(d.expectedCount), ilc_expectedcharge: d.expectedCharge, ilc_isrushday: BUSY_DAY.code(d.busyDay ? "yes" : "no"),
+      });
+      const update = async (guid: string) => { must("Daily result", await Ilc_dailystatusesService.update(guid, fields)); dailyIndex.set(key, guid); };
+      const have = dailyIndex.get(key);
+      if (have) { await update(have); continue; }
+      const made = await Ilc_dailystatusesService.create(fields);
+      if (made.success) { dailyIndex.set(key, (made.data as { ilc_dailystatusid: string }).ilc_dailystatusid); continue; }
+      // Someone (the flow) wrote the same rule and date in the meantime: find that row and update it.
+      if (!/duplicate|alternate key|already exists/i.test(made.error?.message || "")) throw new Error(`Daily result: ${friendly(made.error?.message)}`);
+      dailyIndex = await index();
+      const again = dailyIndex.get(key);
+      if (!again) throw new Error(`Daily result: ${friendly(made.error?.message)}`);
+      await update(again);
+    }
+
+    const existing = await readAll("Alerts", (o) => Ilc_alertsService.getAll(o), { select: ["ilc_alertid", "_ilc_dailystatusid_value", "ilc_severity", "_ilc_alertsubscriptionid_value"], filter: "statecode eq 0" });
+    const seen = new Set(existing.map((r) => `${r._ilc_dailystatusid_value}|${r.ilc_severity}|${r._ilc_alertsubscriptionid_value || ""}`));
+    let created = 0, already = 0;
+    for (const a of alerts) {
+      const dailyGuid = dailyIndex.get(`${guidOfRule(a.ruleId)}|${iso(a.day)}`);
+      if (!dailyGuid) throw new Error(`No Daily result was stored for ${a.ruleId} on ${iso(a.day)}.`);
+      const subGuid = a.subscriptionId ? this.setup.subscriptionIds.guid(a.subscriptionId) : undefined;
+      const severity = ALERT_EVENT.code(a.type), key = `${dailyGuid}|${severity}|${subGuid || ""}`;
+      if (seen.has(key)) { already++; continue; }
+      const fields: Record<string, unknown> = { ilc_alertname: trunc(`${ALERT_LABEL[a.type]} · ${iso(a.day)}`, 850), "ilc_DailyStatusID@odata.bind": bind("ilc_dailystatuses", dailyGuid), ilc_alertdate: iso(a.day), ilc_severity: severity, ilc_triggertext: trunc(a.trigger, 4000) };
+      if (subGuid) fields["ilc_AlertSubscriptionID@odata.bind"] = bind("ilc_alertsubscriptions", subGuid);
+      must("Alert", await Ilc_alertsService.create(fields as unknown as Ilc_alertsBase));
+      seen.add(key);
+      created++;
+    }
+    return { daily: daily.length, alertsCreated: created, alertsExisting: already };
+  }
+
+  /* ---------------- records without a table (session only) ---------------- */
+  async saveReschedule(item: RescheduleItem) { this.session = { ...this.session, resched: { ...this.session.resched, [item.appointmentId]: structuredClone(item) } }; }
+  async saveNextMonthRequest(r: NextMonthRequest) { this.session = { ...this.session, nextMonthRequests: { ...this.session.nextMonthRequests, [r.patientId]: structuredClone(r) } }; }
+  async addNotification(n: Notification) { this.session = { ...this.session, notes: [structuredClone(n)].concat(this.session.notes) }; }
+  async saveMonthClose(s: MonthCloseSnapshot | null) { this.session = { ...this.session, monthClose: structuredClone(s) }; }
+}

@@ -34,10 +34,8 @@ function SettingsHome() {
   const close = () => setForm(null);
   const rows: [string, ReactNode, (() => void) | null][] = [
     [SETTING_LABEL.levelMin, g.levelMin, () => setForm(<SettingForm k="levelMin" onClose={close} />)],
-    [SETTING_LABEL.defaultGroup, `${GROUP_LABEL[g.defaultGroup]} · month to date`, () => setForm(<SettingForm k="defaultGroup" onClose={close} />)],
-    [SETTING_LABEL.startOfDayTime, g.startOfDayTime, () => setForm(<SettingForm k="startOfDayTime" onClose={close} />)],
-    [SETTING_LABEL.endOfDayTime, g.endOfDayTime, () => setForm(<SettingForm k="endOfDayTime" onClose={close} />)],
-    [SETTING_LABEL.forecastMethod, g.forecastMethod === "monthToDate" ? "Month-to-date run rate" : "Pace of the last 7 days", () => setForm(<SettingForm k={"forecastMethod" as SettingKey} onClose={close} />)],
+    [SETTING_LABEL.defaultGroup, <>{GROUP_LABEL[g.defaultGroup]} · month to date{c.live && <span className="sub">Not stored in Dataverse: kept for this session only</span>}</>, () => setForm(<SettingForm k="defaultGroup" onClose={close} />)],
+    [SETTING_LABEL.forecastMethod, <>{g.forecastMethod === "monthToDate" ? "Month-to-date run rate" : "Pace of the last 7 days"}{c.live && <span className="sub">Not stored in Dataverse until the forecast is defined</span>}</>, () => setForm(<SettingForm k={"forecastMethod" as SettingKey} onClose={close} />)],
     ["Default thresholds for new rules", `Warning from ${s.defaults.amber}% · Over limit from ${s.defaults.red}% · ${s.defaults.min} patients or nights · Busy day above ${s.defaults.rush}%`, () => setForm(<ThresholdForm onClose={close} />)],
     ["Data refresh", c.source === "snapshot" ? (c.snapKind === "dataverse" ? "Daily at 12:00 (Egypt time) by the Dataflow from SQL. Each load is the month to date of the day before." : "Test copy of the SQL snapshots, built from the demo data") : "Daily at 23:00 from Dotcare", null],
     ["Charge basis (C1)", <>Services done as billed · {g.chargeBasisConfirmed ? <Chip tone="ok" sm>Confirmed</Chip> : <Chip tone="warn" sm>Not yet confirmed</Chip>}</>, () => setForm(<C1Form onClose={close} />)],

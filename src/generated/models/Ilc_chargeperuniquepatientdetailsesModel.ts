@@ -30,6 +30,8 @@ export interface Ilc_chargeperuniquepatientdetailsesBase {
   ilc_uniquepatient?: number;
   importsequencenumber?: number;
   overriddencreatedon?: string;
+  ownerid: string;
+  owneridtype: string;
   statecode: Ilc_chargeperuniquepatientdetailsesstatecode;
   statuscode?: Ilc_chargeperuniquepatientdetailsesstatuscode;
   timezoneruleversionnumber?: number;
@@ -47,9 +49,7 @@ export interface Ilc_chargeperuniquepatientdetailses extends Ilc_chargeperunique
   modifiedon?: string;
   modifiedonbehalfbyname?: string;
   modifiedonbehalfbyyominame: string;
-  ownerid: string;
   owneridname: string;
-  owneridtype: string;
   owneridyominame: string;
   owningbusinessunitname: string;
   statecodename?: string;

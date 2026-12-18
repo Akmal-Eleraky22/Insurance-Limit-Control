@@ -6,7 +6,7 @@
  * Every method is async so the mock behaves like the real data layer.
  */
 import type {
-  Acknowledgement, Action, ActivityEntry, BusinessUnit, NextMonthRequest, DotcareFeed, DuplicateCodeAttempt, MonthCloseSnapshot,
+  Acknowledgement, Action, ActivityEntry, AlertType, BusinessUnit, DailyResult, NextMonthRequest, DotcareFeed, DuplicateCodeAttempt, MonthCloseSnapshot,
   Notification, Operations, Person, PlanState, Prospect, RescheduleItem, RoleKey, Setup, SnapshotDetailRow, SnapshotSummaryRow,
 } from "../domain/types";
 
@@ -74,9 +74,25 @@ export interface ChargeSnapshotRepository {
   loadDetails(dataDate: string): Promise<SnapshotDetailRow[]>;
 }
 
+/** One alert the calculation says exists on a day, to be stored by "Refresh now" if it is not there yet. */
+export interface RefreshAlert {
+  ruleId: string;
+  day: number;
+  type: AlertType;
+  trigger: string;
+  /** Set for a level alert raised by a subscription. */
+  subscriptionId?: string;
+}
+export interface RefreshOutcome { daily: number; alertsCreated: number; alertsExisting: number }
+
 /** System-created and user-created operational records (feature 30-35, 50). */
 export interface OperationsRepository {
   load(): Promise<Operations>;
+  /**
+   * Admin-only "Refresh now" (Dataverse only): store the calculated Daily results (one per limit rule and date, written as
+   * an update when it exists) and the alerts of that day that are not stored yet. The normal writer is a Power Automate flow.
+   */
+  refreshNow?(daily: DailyResult[], alerts: RefreshAlert[]): Promise<RefreshOutcome>;
   acknowledge(alertId: string, ack: Acknowledgement): Promise<void>;
   upsertAction(action: Action): Promise<void>;
   /** Activity log rows written by people (Setup changes, acknowledgements, actions). Read only once written. */
@@ -96,6 +112,8 @@ export interface PlanningRepository {
 }
 
 export interface Repositories {
+  /** Which parts read and write the real Dataverse tables (the rest is mock). Absent on a pure mock data set. */
+  live?: { setup: boolean; operations: boolean };
   reference: ReferenceDataRepository;
   user: UserRepository;
   setup: SetupRepository;

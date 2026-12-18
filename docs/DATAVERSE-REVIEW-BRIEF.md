@@ -65,7 +65,7 @@ The original design had Dataverse source tables for the operational data: **Pati
 - **Alerts:** four types, Warning, Over limit, Expected warning and Expected over limit. Every alert is open until acknowledged (AcknowledgedBy / AcknowledgedOn).
 - **Alert subscriptions** replaced the old one-recipient-list and Level Alert design.
   - One table holds subscriptions of type Instant alert, Start-of-day summary and End-of-day summary.
-  - Each has a scope (Account, BU, group, specialty, doctor, diagnosis), Send when (Warning and/or Over limit; the expected types follow), people, Teams link, send time and Active.
+  - Each has a scope (Account, BU, group, specialty, doctor, diagnosis), Send when (one alert type: Warning, Over limit, Expected warning or Expected over limit), people, Teams link, send time and Active.
   - Summaries are not alerts.
 - **System settings:** drill-down minimum, default group, start- and end-of-day times, forecast method (last 7 days or month-to-date run rate), charge basis.
 - **Activity log:** read only. Records rule, setting and subscription changes (old and new value), alerts raised and acknowledged, actions, and messages sent.

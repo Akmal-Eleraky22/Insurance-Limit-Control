@@ -41,14 +41,18 @@ export function baseSetup(): Setup {
     ["ICU-01", "ICU 1", "ICU"], ["ICU-02", "ICU 2", "ICU"],
   ];
   const sub = (n: number, o: Partial<AlertSubscription>): AlertSubscription =>
-    ({ id: "SB-" + pad(n), type: "instant", accountId: "All", buId: "All", group: "All", scope: {}, sendWhen: ["warning", "overLimit"], people: [], teamsLink: "", time: "", active: true, fromDay: 1, ...o });
+    ({ id: "SB-" + pad(n), type: "instant", accountId: "All", buId: "All", group: "All", scope: {}, sendWhen: "warning", people: [], teamsLink: "", time: "", active: true, fromDay: 1, ...o });
+  // Send when is ONE alert type, so a person who wants several types has several subscriptions.
   const subscriptions: AlertSubscription[] = [
     sub(1, { people: ["u-ins1", "u-ins2", "u-admin"], teamsLink: "https://teams.microsoft.com/l/channel/insurance-limit-alerts" }),
     sub(2, { buId: "bu-ahj", people: ["u-coord-ahj"] }),
     sub(3, { buId: "bu-2", people: ["u-coord-bu2"] }),
-    sub(4, { sendWhen: ["overLimit"], people: ["u-cc"] }),
-    sub(5, { type: "startOfDay", sendWhen: [], time: "07:30", people: ["u-ins1", "u-ins2", "u-coord-ahj", "u-coord-bu2"] }),
-    sub(6, { type: "endOfDay", sendWhen: [], time: "20:00", people: ["u-ins1", "u-mgmt"] }),
+    sub(4, { sendWhen: "overLimit", people: ["u-cc"] }),
+    sub(5, { type: "startOfDay", sendWhen: "", time: "07:30", people: ["u-ins1", "u-ins2", "u-coord-ahj", "u-coord-bu2"] }),
+    sub(6, { type: "endOfDay", sendWhen: "", time: "20:00", people: ["u-ins1", "u-mgmt"] }),
+    sub(7, { sendWhen: "overLimit", people: ["u-ins1", "u-ins2", "u-admin"], teamsLink: "https://teams.microsoft.com/l/channel/insurance-limit-alerts" }),
+    sub(8, { sendWhen: "expectedWarning", people: ["u-ins1", "u-admin"] }),
+    sub(9, { sendWhen: "expectedOverLimit", people: ["u-ins1", "u-ins2", "u-admin", "u-mgmt"] }),
   ];
   return {
     accounts: [
@@ -85,8 +89,6 @@ export function baseSetup(): Setup {
     general: {
       levelMin: 10,
       defaultGroup: "OPD_ER",
-      startOfDayTime: "07:30",
-      endOfDayTime: "20:00",
       chargeBasisConfirmed: false,
       planning: { conversionPct: 25, unitCost: 5, capacitySharePct: 35, trials: 400 },
       forecastMethod: "trailing7",

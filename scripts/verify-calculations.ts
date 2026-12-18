@@ -6,20 +6,21 @@ import { generateDemoFeed } from "../src/data/mock/generator";
 import { createMockRepositories } from "../src/data/mock/mockRepositories";
 import { SCENARIOS } from "../src/data/mock/scenarios";
 import { MOCK_BUSINESS_UNITS } from "../src/data/mock/seedSetup";
-import { STATUS_LABEL } from "../src/domain/constants";
+import { STATUS_LABEL, summaryTypeAt } from "../src/domain/constants";
 import { teachingInpIcu, teachingOpdEr } from "../src/data/mock/teaching";
-import { operationalAlerts, peopleFor, subscriptionsFor } from "../src/domain/engine/alerts";
+import { audiencePeople, operationalAlerts, peopleFor, subscriptionsFor } from "../src/domain/engine/alerts";
 import { scheduledMessages } from "../src/domain/engine/summaries";
 import { MOCK_PEOPLE } from "../src/data/mock/seedSetup";
 import { mkRule } from "../src/data/mock/seedSetup";
 import { filterLines, totals } from "../src/domain/engine/drill";
-import { evaluate, ruleOnDay, calculateInpAverage, calculateIcuAverage, calculateOpdErAverage } from "../src/domain/engine/limits";
+import { recipientChanges, recipientEdits } from "../src/data/dataverse/recipientDiff";
+import { evaluate, overlap, ruleOnDay, calculateInpAverage, calculateIcuAverage, calculateOpdErAverage } from "../src/domain/engine/limits";
 import { buildCodeRegistryForTest, validateDotcareCode, unmappedCheck } from "./testHelpers";
 import { unitResolver } from "../src/domain/engine/mapping";
 import { buildReadModel, ruleKey, staySummaries } from "../src/domain/engine/readModel";
 import { assess, mix, planningModel, stockBySpecialty } from "../src/domain/engine/recovery";
 import { simulateExecution } from "../src/domain/engine/execution";
-import { ALERT_LABEL, GROUP_LABEL } from "../src/domain/constants";
+import { ALERT_LABEL, DOCTOR_LEVEL_AUDIENCES, DOCTOR_LEVEL_ROLES, GROUP_LABEL } from "../src/domain/constants";
 import { ILC_ROLE_NAMES, roleFromDataverseRoles } from "../src/domain/securityRoles";
 import { permsFor } from "../src/domain/permissions";
 import { buildSnapshotModel, detailCut, detailTotals, detailValues, filterDetails, latestLoad, normalizeDataDate, resolveDetails, roundingTolerance, snapshotDateOn, SOURCE_BU } from "../src/domain/engine/snapshots";
@@ -145,10 +146,14 @@ check("ICU average example: 1,020,000 ÷ 150 nights = 6,800", near(calculateIcuA
     check("Demo: all four alert types occur by day 17", types.size === 4, [...types].map((t) => ALERT_LABEL[t]).join(", "));
 
     /* ---------- Alert subscriptions (Phase 1 changes B4b) ---------- */
-    const eo = al.find((a) => a.type === "expectedOverLimit")!, ew = al.find((a) => a.type === "expectedWarning")!;
+    const eo = al.find((a) => a.type === "expectedOverLimit")!, ew = al.find((a) => a.type === "expectedWarning")!, ro = al.find((a) => a.type === "overLimit")!;
     const to = (a: typeof eo) => subscriptionsFor(s.subscriptions, a).map((q) => q.id).sort().join(",");
-    check("Subscriptions: Over limit only (SB-04) also gets Expected over limit", to(eo).includes("SB-04"), to(eo));
-    check("Subscriptions: Over limit only (SB-04) does not get Expected warning", !to(ew).includes("SB-04"), to(ew));
+    // Send when is ONE alert type per subscription: a subscription gets exactly the alerts of its own type.
+    check("Subscriptions: Send when is a single type, and a summary has none", s.subscriptions.every((q) => (q.type === "instant" ? q.sendWhen !== "" : q.sendWhen === "")));
+    check("Subscriptions: Over limit (SB-04) gets Over limit", to(ro).includes("SB-04"), to(ro));
+    check("Subscriptions: Over limit (SB-04) does not get Expected over limit or Expected warning", !to(eo).includes("SB-04") && !to(ew).includes("SB-04"), to(eo) + " / " + to(ew));
+    check("Subscriptions: Expected over limit goes to SB-09 only among the type-specific ones", to(eo).includes("SB-09") && !to(eo).includes("SB-08"), to(eo));
+    check("Subscriptions: Expected warning goes to SB-08", to(ew).includes("SB-08"), to(ew));
     check("Subscriptions: BU-scoped subscription only gets its BU", subscriptionsFor(s.subscriptions, { ...eo, buId: "bu-2" }).every((q) => q.id !== "SB-02"));
     check("Subscriptions: summaries never receive alerts", al.every((a) => subscriptionsFor(s.subscriptions, a).every((q) => q.type === "instant")));
     const doc = { ...s.subscriptions[0], people: MOCK_PEOPLE.map((q) => q.id) };
@@ -158,10 +163,60 @@ check("ICU average example: 1,020,000 ÷ 150 nights = 6,800", near(calculateIcuA
     check("Summaries and alerts use the agreed words", sm.contents.every((q) => !/\b(Green|Amber|Red|Utilization|Headroom|Ceiling)\b/.test(q.lines.join(" "))) && al.every((a) => !/\b(Green|Amber|Red|Utilization)\b/.test(a.trigger)));
     check("Status words: Within limit / Warning / Over limit", STATUS_LABEL.green === "Within limit" && STATUS_LABEL.amber === "Warning" && STATUS_LABEL.red === "Over limit");
 
+    /* ---------- Subscription recipients: three-way compare (opened / chosen / stored) ---------- */
+    {
+      const U1 = "11111111-1111-1111-1111-111111111111", U2 = "22222222-2222-2222-2222-222222222222", U3 = "33333333-3333-3333-3333-333333333333", U4 = "44444444-4444-4444-4444-444444444444";
+      const row = (id: string, user: string) => ({ id, user });
+      const ids = (r: { id: string }[]) => r.map((x) => x.id).join();
+      const stored = [row("R1", U1), row("R2", U2)];
+
+      const none = recipientChanges([U1, U2], [U1, U2], stored);
+      check("Recipients: the same people change nothing", none.add.length === 0 && none.remove.length === 0);
+      const mix = recipientChanges([U1, U2], [U2, U3], stored);
+      check("Recipients: one row for the person added, the removed person's row deleted, the other left alone", mix.add.join() === U3 && ids(mix.remove) === "R1", JSON.stringify(mix));
+      check("Recipients: a new subscription gets one row per person, a person chosen twice once", recipientChanges([], [U1, U1.toUpperCase(), U2], []).add.length === 2);
+      check("Recipients: ids match without regard to case", recipientChanges([U1], [U1.toUpperCase()], [row("R1", U1.toUpperCase())]).add.length === 0 && recipientChanges([U1.toUpperCase()], [U1], [row("R1", U1)]).remove.length === 0);
+      const wipe = recipientChanges([U1, U2], [], stored);
+      check("Recipients: removing everyone deletes the rows of the people who were there at open", ids(wipe.remove) === "R1,R2" && wipe.add.length === 0);
+
+      // Someone else changed the stored rows while the form was open.
+      const added = recipientChanges([U1, U2], [U1], [...stored, row("R3", U4)]);
+      check("Recipients: a person someone else added meanwhile keeps their row", ids(added.remove) === "R2" && added.add.length === 0, JSON.stringify(added));
+      const addedWipe = recipientChanges([U1, U2], [], [...stored, row("R3", U4)]);
+      check("Recipients: removing everyone still leaves the row someone else added", ids(addedWipe.remove) === "R1,R2");
+      const already = recipientChanges([U1], [U1, U3], [row("R1", U1), row("R9", U3)]);
+      check("Recipients: a person the admin added who is already stored is not created again", already.add.length === 0 && already.remove.length === 0);
+      const dropped = recipientChanges([U1, U2], [U1, U2], [row("R1", U1)]);
+      check("Recipients: a row someone else deleted is not put back", dropped.add.length === 0 && dropped.remove.length === 0);
+      const alreadyGone = recipientChanges([U1, U2], [U1], [row("R1", U1)]);
+      check("Recipients: a row the admin removed that is already gone needs no delete", alreadyGone.add.length === 0 && alreadyGone.remove.length === 0);
+      const edits = recipientEdits([U1, U2], [U2, U3]);
+      check("Recipients: the admin's own changes are the people added and the people removed", edits.added.join() === U3 && edits.removed.join() === U1);
+      check("Recipients: without changes there is nothing to read", recipientEdits([U1, U2], [U2, U1]).added.length === 0 && recipientEdits([U1, U2], [U2, U1]).removed.length === 0);
+    }
+
+    /* ---------- Drill-down alert popup: who "Send to" stands for ---------- */
+    {
+      const ids = (a: string, buId: string, people = MOCK_PEOPLE) => audiencePeople(a, people, buId).map((q) => q.id).join();
+      check("Send to: the Insurance team is the Admin and User roles", ids("Insurance team", "bu-ahj") === "u-admin,u-ins1,u-ins2");
+      check("Send to: OPD Coordinators of the BU are the coordinators of that business unit", ids("OPD Coordinators of the BU", "bu-ahj") === "u-coord-ahj" && ids("OPD Coordinators of the BU", "bu-2") === "u-coord-bu2");
+      check("Send to: for every business unit all OPD Coordinators are included", ids("OPD Coordinators of the BU", "All") === "u-coord-ahj,u-coord-bu2");
+      check("Send to: a coordinator without a business unit (the live directory has none) is included", ids("OPD Coordinators of the BU", "bu-source", [{ id: "c1", name: "C", role: "coord" }]) === "c1");
+      check("Send to: a disabled person is never included", ids("Insurance team", "bu-ahj", [{ id: "a", name: "A", role: "admin", inactive: true }, { id: "b", name: "B", role: "analyst" }]) === "b");
+      check("Send to: a group with no role behind it (CRM Campaign Manager) is empty", ids("CRM Campaign Manager", "bu-ahj") === "");
+      check("Send to: every doctor-level group is made of doctor-level roles", DOCTOR_LEVEL_AUDIENCES.every((a) => audiencePeople(a, MOCK_PEOPLE, "All").every((q) => DOCTOR_LEVEL_ROLES.includes(q.role))));
+    }
+
     /* ---------- Rule for all business units ---------- */
     const s2 = { ...s, rules: [mkRule(90, "acc-bupa", "All", "INP", 4000), mkRule(91, "acc-bupa", "bu-ahj", "INP", 5000)] };
     check("All-BU rule applies where no BU rule exists", ruleOnDay(s2, "acc-bupa", "bu-2", "INP", 17)?.id === "LR-90");
     check("A BU rule wins over an All-BU rule", ruleOnDay(s2, "acc-bupa", "bu-ahj", "INP", 17)?.id === "LR-91");
+    // An ALL rule means any business unit, so it may not run alongside a rule for one business unit (same account, group, dates).
+    const ovl = (x: ReturnType<typeof mkRule>, ...others: ReturnType<typeof mkRule>[]) => overlap({ ...s, rules: others }, x);
+    check("Overlap: ALL and a specific BU overlap", !!ovl(mkRule(92, "acc-bupa", "All", "INP", 1), mkRule(93, "acc-bupa", "bu-ahj", "INP", 1)) && !!ovl(mkRule(92, "acc-bupa", "bu-ahj", "INP", 1), mkRule(93, "acc-bupa", "All", "INP", 1)));
+    check("Overlap: two different specific BUs do not", !ovl(mkRule(92, "acc-bupa", "bu-ahj", "INP", 1), mkRule(93, "acc-bupa", "bu-2", "INP", 1)));
+    check("Overlap: another group, another account or other dates do not", !ovl(mkRule(92, "acc-bupa", "All", "INP", 1), mkRule(93, "acc-bupa", "All", "ICU", 1)) && !ovl(mkRule(92, "acc-bupa", "All", "INP", 1), mkRule(93, "acc-x", "All", "INP", 1)) && !ovl(mkRule(92, "acc-bupa", "All", "INP", 1, { to: "2026-12-10" }), mkRule(93, "acc-bupa", "All", "INP", 1, { from: "2026-12-11" })));
+    check("Daily summary: a send time before 12:00 is start-of-day, from 12:00 end-of-day", summaryTypeAt("07:30") === "startOfDay" && summaryTypeAt("11:59") === "startOfDay" && summaryTypeAt("12:00") === "endOfDay" && summaryTypeAt("20:00") === "endOfDay");
 
     /* ---------- Recovery planning on Bupa AHJ ---------- */
     const r = ruleOnDay(s, "acc-bupa", "bu-ahj", "OPD_ER", 17)!;

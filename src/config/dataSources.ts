@@ -16,8 +16,12 @@ export const DATA_SOURCES: Record<
 > = {
   /** Existing standard table `businessunit`. Generated service: src/generated/services/BusinessunitsService.ts */
   businessUnits: "mock",
-  /** Insurance Limit Control tables still being created (limit rules, accounts, mappings, alert subscriptions, ...). */
-  setup: "mock",
+  /**
+   * Insurance Limit Control setup tables: account, limit rule, department group, action type, alert subscription and
+   * system settings, with the recipients of a subscription (src/data/dataverse/setupDataverse.ts). Live only for the
+   * "SQL snapshots" data set inside the host. BU codes and care units have no table yet. Keep this and `operations` the same.
+   */
+  setup: "dataverse",
   /** Read-only Dotcare feed (patients, visits, charges, night stays, appointments). */
   dotcareFeed: "mock",
   /**
@@ -26,8 +30,12 @@ export const DATA_SOURCES: Record<
    * and opens on it. Outside the host (npm run dev, e2e) that data set uses a test copy built from the demo data.
    */
   chargeSnapshots: "dataverse",
-  /** System-created records: alert acknowledgements, actions, Activity log rows, reschedule items. */
-  operations: "mock",
+  /**
+   * Daily results, alerts (and their acknowledgement), actions and Activity log rows (src/data/dataverse/operationsDataverse.ts).
+   * Daily results and alerts are read; a Power Automate flow, or the Admin-only "Refresh now", writes them.
+   * Reschedule items and later-phase records have no table and stay in the session.
+   */
+  operations: "dataverse",
   /** Recovery plans, saved scenarios, prospects and execution. */
   planning: "mock",
 };

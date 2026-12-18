@@ -77,9 +77,10 @@ function scenarioData(id: ScenarioDef["id"]) {
   return { feed: demoFeedCache, setup: demoSetup() };
 }
 
-export function createMockRepositories(scenario: ScenarioDef): Repositories {
-  if (scenario.id === "snap" && !demoFeedCache) demoFeedCache = generateDemoFeed();
-  const snapshots: ChargeSnapshotRepository = scenario.id === "snap" ? createTestSnapshots(demoFeedCache!, demoSetup(), snapshotSetup().accounts.map((a) => a.name)) : noSnapshots;
+/** `live`: the real tables replace this data set, so the test copy of the snapshots (built from the dummy demo feed) is not built. */
+export function createMockRepositories(scenario: ScenarioDef, live = false): Repositories {
+  if (scenario.id === "snap" && !live && !demoFeedCache) demoFeedCache = generateDemoFeed();
+  const snapshots: ChargeSnapshotRepository = scenario.id === "snap" && !live ? createTestSnapshots(demoFeedCache!, demoSetup(), snapshotSetup().accounts.map((a) => a.name)) : noSnapshots;
   const data = scenarioData(scenario.id);
   let setup: Setup = clone(data.setup);
   let ops: Operations = { acks: {}, actions: [], activity: [], resched: {}, nextMonthRequests: {}, notes: [], monthClose: null };
@@ -93,10 +94,13 @@ export function createMockRepositories(scenario: ScenarioDef): Repositories {
   const user: UserRepository = { currentUser: () => later({ id: "u-admin", name: "Insurance Admin (test)", role: "admin" as const, testTools: true }) };
   const setupRepo: SetupRepository = {
     load: () => later(clone(setup)),
-    async upsert(collection, record) {
+    async upsert(collection, rec) {
+      // peopleAtOpen is for the Dataverse save only: the mock keeps the chosen people.
+      const record = clone(rec);
+      if (collection === "subscriptions") delete (record as { peopleAtOpen?: string[] }).peopleAtOpen;
       const list = setup[collection] as { id: string }[];
       const i = list.findIndex((x) => x.id === (record as { id: string }).id);
-      const next = i >= 0 ? list.map((x, j) => (j === i ? clone(record) : x)) : list.concat([clone(record)]);
+      const next = i >= 0 ? list.map((x, j) => (j === i ? record : x)) : list.concat([record]);
       setup = { ...setup, [collection]: next };
     },
     async remove(collection: SetupCollection, id: string) {

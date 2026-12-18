@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { hasLevel, levelScope } from "../../../domain/engine/alerts";
 import { fmtDay, iso, isoToDay, shortDay } from "../../../domain/calendar";
 import { FIELD, RANK, unitLow, valName } from "../../../domain/constants";
-import { cut, fieldValue, filterLines, pathText, rowStatus, sameScope, totals, type CutRow } from "../../../domain/engine/drill";
+import { cut, fieldValue, filterLines, level, pathText, rowStatus, sameScope, totals, type CutRow } from "../../../domain/engine/drill";
 import { worse } from "../../../domain/engine/limits";
 import { VT_LABEL, type ResolvedLine, type VT } from "../../../domain/engine/readModel";
 import { avg, int, pct, sar, signed } from "../../../domain/format";
@@ -53,6 +53,11 @@ function PatientDrill() {
   const head = <PageHead title="Drill-down" sub={c.title} />;
   if (!c.rule || !c.m) return <>{head}<NoRule /></>;
   const dayOpts = Array.from({ length: c.asof }, (_, i) => [String(i + 1), shortDay(i + 1)] as [string, string]);
+  // The alert popup shows the row's month-to-date status as of the as-of day: the figures the alert engine uses, whatever days the table is filtered to.
+  const alertOn = (x: Row, nm: string) => {
+    const m = level(c.x, x.scope, c.asof, c.rule!, min);
+    c.setSubscriptionDraft({ accountId: c.sel.accountId, buId: c.sel.buId, group: g, scope: x.scope, name: valName(x.r.v), path: nm, now: { status: m.status, avg: m.avg, limit: L, min, exact: true } });
+  };
   const top = rows.filter((r) => r.depth === 0), sumC = top.reduce((a, r) => a + r.r.charge, 0);
   const hot = RANK[worse(c.m.status, c.m.projStatus)] > 0;
   const mine = (o: { accountId: string; buId: string; group: string }) => o.accountId === c.sel.accountId && o.buId === c.sel.buId && o.group === g;
@@ -113,7 +118,7 @@ function PatientDrill() {
                   {!vt && <td className={"n " + (r.contribution > 0 ? "t-red" : "")}><b>{signed(r.contribution)}</b></td>}
                   {c.perms.createAction && <td><div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                     <Button size="xs" disabled={miss} title={miss ? "The value is missing in the feed" : undefined} aria-label={"Create action for " + nm} onClick={() => c.setActionDraft({ scope: x.scope, level: true, direction: vt ? "" : r.contribution > 0 && hot ? "Decrease" : "" })}>Action</Button>
-                    {c.perms.editSetup && <Button size="xs" disabled={miss} title={miss ? "The value is missing in the feed" : "Add an alert subscription for this row"} aria-label={"Subscribe to alerts for " + nm} onClick={() => c.setSubscriptionDraft({ accountId: c.sel.accountId, buId: c.sel.buId, group: g, scope: x.scope, type: "instant" })}>Alert</Button>}
+                    {c.perms.editSetup && <Button size="xs" disabled={miss} title={miss ? "The value is missing in the feed" : "Put an alert on this row"} aria-label={"Subscribe to alerts for " + nm} onClick={() => alertOn(x, nm)}>Alert</Button>}
                   </div></td>}
                 </tr>
               );
@@ -175,6 +180,8 @@ function SnapshotDrill() {
   const mine = (o: { accountId: string; buId: string; group: string }) => o.accountId === c.sel.accountId && o.buId === c.sel.buId && o.group === g;
   const acts = c.data.ops.actions.filter(mine);
   const wat = c.data.setup.subscriptions.filter((s) => s.active && s.type === "instant" && hasLevel(s) && (s.accountId === "All" || s.accountId === c.sel.accountId) && (s.buId === "All" || s.buId === c.sel.buId) && (s.group === "All" || s.group === g)).map((s) => ({ scope: levelScope(s) }));
+  // A status exists only for a row that is one SQL row; above that the popup says so instead of showing a figure.
+  const alertOn = (x: SRow, nm: string) => c.setSubscriptionDraft({ accountId: c.sel.accountId, buId: c.sel.buId, group: g, scope: x.scope, name: valName(x.r.v), path: nm, now: { status: x.s, avg: x.r.exact ? x.r.avg : null, limit: L, min, exact: x.r.exact } });
   const toggle = (x: SRow) => { const id = x.id, o = { ...open }; if (o[id]) Object.keys(o).forEach((k) => k.indexOf(id) === 0 && delete o[k]); else { c.deepen(x.depth ? valName(x.scope[levels[x.depth - 1]] ?? "") : "Drill-down"); o[id] = 1; } c.setDrill({ open: o }); };
   const top = rows.filter((r) => r.depth === 0), sumC = top.reduce((a, r) => a + r.r.charge, 0), shown = vt ? tot.byVt[vt === "R" ? "R" : "E"] : tot.charge;
   const sameDay = c.detail.date === iso(c.asof);
@@ -223,7 +230,7 @@ function SnapshotDrill() {
                   <td className={"n " + (r.contribution != null && r.contribution > 0 ? "t-red" : "")}>{r.contribution == null ? "—" : <b>{signed(r.contribution)}</b>}</td>
                   {c.perms.createAction && <td><div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                     <Button size="xs" disabled={miss} title={miss ? "The value is missing in the source" : undefined} aria-label={"Create action for " + nm} onClick={() => c.setActionDraft({ scope: x.scope, level: true, direction: r.contribution != null && r.contribution > 0 && hot ? "Decrease" : "" })}>Action</Button>
-                    {c.perms.editSetup && <Button size="xs" disabled={miss} title={miss ? "The value is missing in the source" : "Add an alert subscription for this row"} aria-label={"Subscribe to alerts for " + nm} onClick={() => c.setSubscriptionDraft({ accountId: c.sel.accountId, buId: c.sel.buId, group: g, scope: x.scope, type: "instant" })}>Alert</Button>}
+                    {c.perms.editSetup && <Button size="xs" disabled={miss} title={miss ? "The value is missing in the source" : "Put an alert on this row"} aria-label={"Subscribe to alerts for " + nm} onClick={() => alertOn(x, nm)}>Alert</Button>}
                   </div></td>}
                 </tr>
               );

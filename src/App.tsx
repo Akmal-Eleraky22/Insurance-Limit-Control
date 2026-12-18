@@ -18,7 +18,8 @@ import { ActionForm } from "./ui/screens/act/ActionForms";
 import { ActionCenter, Execution, Opportunities, Scenarios } from "./ui/screens/plan/Planning";
 import { Advisor, DecisionFlow, Learning } from "./ui/screens/plan/Insight";
 import { LimitRules } from "./ui/screens/manage/LimitRules";
-import { Subscriptions, SubscriptionForm } from "./ui/screens/manage/Subscriptions";
+import { Subscriptions } from "./ui/screens/manage/Subscriptions";
+import { RowAlertForm } from "./ui/screens/monitor/RowAlertForm";
 import { SystemSettings } from "./ui/screens/manage/SystemSettings";
 import { ActivityLog } from "./ui/screens/manage/ActivityLog";
 import { Mapping } from "./ui/screens/manage/Mapping";
@@ -80,7 +81,7 @@ function Root() {
     <>
       <Shell><ErrorBoundary key={c.entry}><V key={`${c.scenario.id}-${screen}`} /></ErrorBoundary></Shell>
       {c.actionDraft && <ActionForm pre={c.actionDraft} onClose={() => c.setActionDraft(null)} />}
-      {c.subscriptionDraft && <SubscriptionForm pre={c.subscriptionDraft} onClose={() => c.setSubscriptionDraft(null)} />}
+      {c.subscriptionDraft && <RowAlertForm draft={c.subscriptionDraft} onClose={() => c.setSubscriptionDraft(null)} />}
       <div aria-live="polite">{c.toast && <div className="toast" role="status"><Icon name="checkCircle" size={18} /><span>{c.toast}</span></div>}</div>
     </>
   );

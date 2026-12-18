@@ -52,7 +52,7 @@ The Talent Acquisition build was rendered and its computed styles were measured,
 
 ## Phase 1 changes from the build guide (17 December 2026)
 
-Source: *Insurance Limit Control – Phase 1 changes: detailed UI & UX build guide* (Digital Transformation). Decisions taken with the product owner: keep the Talent Acquisition design tokens; hide the later-phase screens (code kept, shown only through Test tools); follow the guide's Alert subscriptions model (one list for instant alerts and summaries, with Send when per subscription); move the demo controls into a mock-only Test tools menu item.
+Source: *Insurance Limit Control – Phase 1 changes: detailed UI & UX build guide* (Digital Transformation). Decisions taken with the product owner: keep the Talent Acquisition design tokens; hide the later-phase screens (code kept, shown only through Test tools); follow the guide's Alert subscriptions model (one list for instant alerts and summaries, with one Send when alert type per subscription); move the demo controls into a mock-only Test tools menu item.
 
 Applied: B1 menu (Monitor; Settings admin only), B2 agreed words everywhere (one status mapping in `STATUS_LABEL`), B3 Overview compact table, B4a Limit rules, B4b Alert subscriptions (replaces level alerts, recipients and the scheduled-summary setup), B4c System settings with Unmapped Dotcare codes, B4d Activity log, B5 two tabs in Alerts and actions, B6 Phase 3 items and the Unmapped KPI removed, B7 demo controls hidden and roles from the current-user service, B8 acknowledge on every alert, B9 one open-alert count, B10 clinical safety note on Limit status, B11 Drill-down fits at 1440 px. Part C (later) was not built.
 

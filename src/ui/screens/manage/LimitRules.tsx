@@ -35,13 +35,14 @@ export function LimitRules() {
           <Field label="Show expired"><label className="check" style={{ height: 40 }}><input type="checkbox" role="switch" aria-label="Show expired" checked={expired} onChange={(e) => setExpired(e.target.checked)} />{expired ? "On" : "Off"}</label></Field>
           <span className="note grow" role="status">{rules.length} rules</span>
         </div>
+        {!!s.notes?.length && <div className="warnbox" role="status" data-setup-notes><b>Left out of the app until fixed in Dataverse:</b><ul style={{ margin: "4px 0 0 18px" }}>{s.notes.map((n) => <li key={n}>{n}</li>)}</ul></div>}
         {!rules.length ? <Empty title="No rules match" icon="gauge">Change the filters, or add a rule.</Empty> : (
           <div className="tw"><table className="dt" data-rules>
             <thead><tr><th>Account</th><th>Business unit</th><th>Limit group</th><th className="n">Limit per patient or night (SAR)</th><th className="n">Warning from (% of limit)</th><th className="n">Over limit from (% of limit)</th><th className="n">Patients or nights needed for a status</th><th className="n">Busy day above (% of a normal day)</th><th>Valid from</th><th>Valid to</th><th></th></tr></thead>
             <tbody>{rules.map((r) => (
               <tr key={r.id} data-rule={r.id} className={isExpired(r) ? "expired" : ""}>
                 <td><b>{c.names.account(r.accountId)}</b><span className="sub">{r.id}{isExpired(r) ? " · expired" : ""}</span></td>
-                <td>{r.buId === "All" ? "All" : c.names.bu(r.buId)}</td>
+                <td>{r.buId === "All" ? (c.live ? "ALL" : "All") : c.names.bu(r.buId)}</td>
                 <td>{GROUP_LABEL[r.group]}<span className="sub">{per(r.group)}</span></td>
                 <td className="n">{int(r.limit)}</td><td className="n">{r.amber}%</td><td className="n">{r.red}%</td><td className="n">{r.min}</td><td className="n">{r.rush}%</td>
                 <td className="nw">{fmtISO(r.from)}</td><td className="nw">{r.to ? fmtISO(r.to) : "—"}</td>

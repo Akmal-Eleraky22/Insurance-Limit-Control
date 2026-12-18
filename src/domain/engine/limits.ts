@@ -6,7 +6,7 @@
  *   Utilization  = charge ÷ ceiling
  *   Headroom     = ceiling − charge
  *   Loss         = max(0, charge − ceiling)   (charge above the ceiling, not claimable)
- *   Status       = Red if charge ≥ Red% × ceiling, Amber if ≥ Amber% × ceiling, else Green;
+ *   Status       = Over limit if charge ≥ Over-limit-from% × ceiling, Warning if ≥ Warning-from% × ceiling, else Within limit;
  *                  "Not enough data" below the rule minimum.
  */
 import { DIM, iso } from "../calendar";
@@ -185,11 +185,17 @@ export function ruleOn(setup: Setup, accountId: string, buId: string, group: Lim
 }
 export const ruleOnDay = (setup: Setup, accountId: string, buId: string, group: LimitGroup, day: number) => ruleOn(setup, accountId, buId, group, iso(day));
 
+/**
+ * An active rule that covers some of the same dates for the same account and limit group, or null.
+ * Business units: two rules for the same BU overlap, and so do an ALL rule and a rule for one BU (an ALL rule means
+ * any business unit, so it may not run alongside a specific-BU rule). Two different specific BUs do not.
+ */
 export function overlap(setup: Setup, r: LimitRule, ignoreId?: string): LimitRule | null {
   if (r.status !== "Active") return null;
   return (
     setup.rules.find(
-      (o) => o.id !== ignoreId && o.status === "Active" && o.accountId === r.accountId && o.buId === r.buId && o.group === r.group &&
+      (o) => o.id !== ignoreId && o.status === "Active" && o.accountId === r.accountId && o.group === r.group &&
+        (o.buId === r.buId || o.buId === "All" || r.buId === "All") &&
         o.from <= (r.to || "9999-12-31") && r.from <= (o.to || "9999-12-31"),
     ) || null
   );

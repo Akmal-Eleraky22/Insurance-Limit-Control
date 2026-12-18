@@ -52,13 +52,14 @@ export const isExpected = (t: AlertType) => t === "expectedWarning" || t === "ex
 
 export const FIELD: Record<ScopeField, string> = { spec: "Specialty", doc: "Doctor", dx: "Diagnosis", svc: "Service" };
 
-export const TEAMS = ["Insurance", "OPD Coordinators", "Contact Center", "CRM Campaigns"];
+export const TEAMS = ["Insurance", "OPD Coordinators", "Contact Center", "CRM Campaigns", "Management"];
 export const AUDIENCES = ["Insurance team", "OPD Coordinators of the BU", "Contact Center lead", "CRM Campaign Manager", "Management"];
 export const TEAM_AUDIENCE: Record<string, string> = {
   Insurance: "Insurance team",
   "OPD Coordinators": "OPD Coordinators of the BU",
   "Contact Center": "Contact Center lead",
   "CRM Campaigns": "CRM Campaign Manager",
+  Management: "Management",
 };
 /** Clinical governance: doctor-level figures only go to these audiences. */
 export const DOCTOR_LEVEL_AUDIENCES = ["Insurance team", "OPD Coordinators of the BU"];
@@ -67,8 +68,10 @@ export const DOCTOR_LEVEL_AUDIENCES = ["Insurance team", "OPD Coordinators of th
 export const ROLE_LABEL: Record<RoleKey, string> = { admin: "Admin", analyst: "User", viewer: "View only", none: "No access", coord: "OPD Coordinator", mgmt: "Management", cc: "Contact Center" };
 export const DOCTOR_LEVEL_ROLES: RoleKey[] = ["admin", "analyst", "coord"];
 export const SUBSCRIPTION_TYPE_LABEL: Record<SubscriptionType, string> = { instant: "Instant alert", startOfDay: "Start-of-day summary", endOfDay: "End-of-day summary" };
-/** Base severity of an alert type: expected alerts follow the same Send when choice as actual ones. */
-export const SEND_WHEN_OF: Record<AlertType, "warning" | "overLimit"> = { warning: "warning", expectedWarning: "warning", overLimit: "overLimit", expectedOverLimit: "overLimit" };
+/** Default send time offered when a summary subscription is added. A time before 12:00 is a start-of-day summary. */
+export const DEFAULT_SEND_TIME: Record<"startOfDay" | "endOfDay", string> = { startOfDay: "07:30", endOfDay: "20:00" };
+/** Start-of-day or end-of-day, from the send time of a daily summary (Dataverse has one "Daily summary" type). */
+export const summaryTypeAt = (time: string): "startOfDay" | "endOfDay" => (/^\d{2}:\d{2}$/.test(time) && time < "12:00" ? "startOfDay" : "endOfDay");
 
 export const ACTION_STATUSES = ["Open", "Acknowledged", "In progress", "Done", "Not feasible"] as const;
 export const CAMPAIGN_SEGMENTS = ["did not come this month", "never came", "any"];

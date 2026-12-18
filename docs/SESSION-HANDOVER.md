@@ -9,12 +9,14 @@ A Power Apps **Code App** (React 18, Vite 5, TypeScript strict, single-file buil
 - **Environment:** "DT New", id `9ce6fb09-5b63-e9f4-9185-b707b4b3425e`, at `https://org319b4ea9.crm4.dynamics.com/`. All values are in `src/config/environment.ts`.
 - **Path:** Code App first, then Dataverse integration, then a web resource later. Do not convert it to a web resource yet.
 - **Data:** the app reads data through repository interfaces (`src/data/repositories.ts`). Dataverse replaces the mock data table by table (`src/config/dataSources.ts`, `src/config/dataverseTables.ts`).
-- **Connected to Dataverse:**
-  - Charge Per Unique Patient `ilc_chargeperuniquepatient` (summary)
-  - Charge Per Unique Patient Details `ilc_chargeperuniquepatientdetails`
-  - Business Unit `businessunit`
-  - User `systemuser` and Team `team` (for security roles)
-- **Still mock:** accounts, limit rules, subscriptions and the other setup data.
+- **Connected to Dataverse** (generated services in `src/generated`, repositories in `src/data/dataverse`):
+  - Charge Per Unique Patient `ilc_chargeperuniquepatient` (summary) and Details `ilc_chargeperuniquepatientdetails`
+  - Business Unit `businessunit`; User `systemuser` and Team `team` (for security roles)
+  - Setup (18 Dec): `account`, `ilc_limitrule`, `ilc_alertsubscription`, `ilc_subscriptionrecipient`, `ilc_actiontype`, `ilc_generalsetting`, `ilc_departmentgroup`; the people picker reads enabled `systemuser` rows (read only)
+  - Operations (18 Dec): `ilc_dailystatus`, `ilc_alert`, `ilc_action`, `ilc_changelog`
+- **Live only in the host, only for the "SQL snapshots" data set.** Everywhere else (npm run dev, e2e, demo, teaching, V7) the mock is used (`liveSetup()` in `src/data/index.ts`).
+- **Still mock or session only:** BU code mappings, care units, the default view, forecast method, patient reference and planning, reschedule items, next-month requests, notifications and month close. There is no table for them.
+- **Subscription recipients (18 Dec):** `ilc_subscriptionrecipient` is connected (one row per person per subscription: lookups to Alert subscription and User). The many-to-many with users is not used. A save deletes only the rows of people the admin removed and creates only the people the admin added, comparing the people at open, the people chosen and the rows stored at that moment. Details in `docs/DATAVERSE-READINESS.md` › Subscription recipients.
 - **No invented names:** do not invent logical names for tables that are still being created.
 
 **GitHub:** https://github.com/MaryamEzat/Insurance-Limit-Control, branch `main`.
@@ -53,7 +55,7 @@ A Power Apps **Code App** (React 18, Vite 5, TypeScript strict, single-file buil
 3. **Later-phase screens are hidden.** Their code is kept and shows only with Test tools: Patients, Drivers, Portfolio, Month close, Decision flow, Recovery scenarios, Action center, Opportunities, Execution, Learning, Advisor, Integrations, and Reschedule list / Contact Center tasks.
 4. **Alert subscriptions model** (guide B4b): one list of Instant alert, Start-of-day and End-of-day subscriptions. Each subscription has:
    - a scope: account, BU, group, specialty, doctor, diagnosis;
-   - Send when: Warning and/or Over limit (the expected types follow);
+   - Send when: ONE alert type (Warning, Over limit, Expected warning or Expected over limit). Several types need several subscriptions;
    - people, Teams link, send time, Active.
 5. **Test tools menu** (data set, role, Reset, Run to close, show later phases).
 6. **The Visits KPI card is removed** from the figures strip on Limit status and Drill-down.
@@ -62,6 +64,7 @@ A Power Apps **Code App** (React 18, Vite 5, TypeScript strict, single-file buil
 9. **17 Dec data model applied to the app** (18 Dec). The Dataverse changes it implies wait for the product owner's approval: see the list below.
 10. **Bupa is the only real account** (18 Dec): see below.
 11. **INP and ICU have no data source yet.** On the SQL snapshots they show "No data source yet" (`noSource` in the store) on Overview, Limit status and Drill-down.
+12. **Drill-down Alert popup** (18 Dec): the Alert button on a drill-down row opens a short popup, "Put an alert on <row>", not the full subscription form. It shows the safety note, the scope, and the row's month-to-date status ("Now: Above limit, average 1,607.50 against the limit of 1,000.00"). **Alert when the average is** offers only Warning and Over limit, because level alerts follow the month-to-date status. **Send to** is a group by app role (Insurance team = Admin and User roles; OPD Coordinators of the BU; Contact Center lead; Management; doctor-level rows offer the first two only), written as one recipient row per person when it is saved, so later role changes do not update it. A Teams link is optional. Individual people and the other two alert types stay in Settings › Alert subscriptions.
 
 ## Where things are
 
@@ -131,9 +134,8 @@ cf and nf come from the last 7 days (the default) or from the month-to-date run 
   - The SQL departments map like this: "OPD & ER" (summary) and "Outpatient" / "ER" (details) go to OPD & ER.
 - **Contact Center flag messages** are removed from Setup.
 - **Charges without a unit code** follow the night-stay rule above (`unitResolver`, `mapping.ts`). If no unit can be found, the charge is listed as unmapped.
-- **Kept as the Phase 1 guide decided, although the model differs:**
-  - Send when shows two checkboxes, with the expected types following.
-  - Every alert needs acknowledgement, not only Over limit.
+- **Send when is a single choice** of the four alert types (18 Dec, product owner). Specialty, doctor and service subscriptions raise Warning and Over limit alerts only, because the forecast is not calculated per level.
+- **Kept as the Phase 1 guide decided:** every alert needs acknowledgement, not only Over limit.
 
 ## Bupa only (18 Dec)
 
@@ -146,50 +148,39 @@ cf and nf come from the last 7 days (the default) or from the month-to-date run 
   - Its test copy outside the host keeps Bupa rows only.
 - **Still dummy:** the demo, teaching and V7 data sets still use Tawuniya, MedGulf and GIG. The calculation checks are tuned to those insurers, so removing them means rewriting those checks.
 
-## Dataverse changes waiting for the product owner's approval
+## Dataverse tables connected (18 Dec) and what is left
 
-None of these have been made. Do not change the Dataverse schema until the product owner approves.
+The product owner built the setup and operations tables (17 Dec data model). The app was connected on 18 Dec with `pac code add-data-source`; the three deleted tables (`ilc_rescheduleitem`, `ilc_alertrecipient`, `ilc_levelalert`) were never registered. Schema changes still wait for the product owner's approval, and nothing is created, deleted or published in Dataverse from the code.
 
-1. **Diagram 1 is out of date.** The seven Dotcare tables (Visit, Charge, Night stay and the rest) will not be built, because the data comes from the two SQL snapshot tables.
-2. **Account.** Create an Insurance Limit Control Account table (name, code, active) with a unique code.
-   - The standard Account table has no insurers.
-   - The code must match the SQL contractor name (for example "Bupa") until SQL sends a code.
-   - Open question: keep or drop the app's Owner team column?
-3. **Limit rule.**
-   - Add a Limit group choice: OPD & ER, INP, ICU.
-   - Remove Metric type.
-   - Make the limit a decimal with 2 places. It is a Money column in EGP now; the currency is SAR.
-   - Store the percentage and minimum columns as whole numbers.
-   - Make Valid from and Valid to date-only.
-   - Make Business unit optional, with empty meaning all, because SQL has no BU.
-4. **Alert subscription.** Create the table, then delete Level alert and Alert recipient. Columns:
-   - Type: instant, start-of-day, end-of-day.
-   - Optional Account, Business unit and Limit group.
-   - Specialty, Doctor, Diagnosis and Service as text.
-   - Send when: a multi-select of the four alert types.
-   - People (link to users), Teams link, Send time, Active.
-5. **General setting → System settings:** rows of Name, Value, Value type and Description. Remove any Contact Center message rows.
-6. **Daily status → Daily result.**
-   - Keep only the stored figures, including Limit of the day and the three Expected columns.
-   - Link it to Limit rule.
-   - Drop calculated columns if there are any.
-7. **Alert.**
-   - Event: a choice with the four alert types.
-   - What triggered it, Acknowledged by, Acknowledged on.
-   - Optional links to Daily result and Alert subscription.
-   - Remove Needs acknowledgement.
-8. **Action.**
-   - Links to Limit rule and Action type, and an optional link to Alert.
-   - Specialty, Doctor, Diagnosis and Service as text.
-   - Remove the custom Created by / Created on columns and Average after.
-9. **Change log → Activity log:** When, Who, Event type, Record type, Record ID, Field, Old value, New value, Note.
-10. **Reschedule item:** keep it for Phase 3; do not build on it now.
-11. **Departments:** remove `cr603_chklst_departments` from the Insurance Limit Control solution only. Never remove it from the environment, because other apps use it. **Decision needed:** where to store the department code → limit group mapping and the business unit codes, either as rows in System settings or as one small Code mapping table.
-12. **Security roles at go-live:** see the go-live steps above.
-13. **Questions for the database and IT teams:**
-    - The INP and ICU source: patient-nights and a unit per charge.
-    - A contractor code instead of the name.
-    - Why the 16 and 17 Dec summaries are identical.
+**How the app reads and writes**
+
+- **Read:** Account (only those with `ilc_dotcareaccountcode`), Limit rule, Department group, Action type, System settings, Alert subscription, Subscription recipient, Daily result, Alert, Action, Activity log. Users are read to show names.
+- **Written by the app:** setup (accounts, rules, department groups, action types, subscriptions with their recipient rows, settings), Actions, the acknowledgement on an Alert, Activity log rows. Lookups are written with `@odata.bind`. Choices come from named constants built from the generated models (`src/data/dataverse/choices.ts`).
+- **No dummy data inside Power Apps** (18 Dec). Only the SQL snapshots data set is offered there: Test tools has no Data set list, no Reset demo, no Run to close and no later-phase screens (they run on the dummy feed and plans); it has Reload from Dataverse instead. The people of a subscription are the enabled Dataverse users. The demo, teaching and V7 data sets, and the test copy of the snapshots, exist only outside the host (`npm run dev`, e2e), and the live data set builds none of them. `npm run dev` always shows dummy data, because the Dataverse calls only work inside the host: to develop against the real tables run `npm start`, which opens the local code in Power Apps. Still dummy until `ENFORCE_DATAVERSE_ROLES` is on: the signed-in name shows "Insurance Admin (test)" (rows written to Dataverse carry the real user).
+- **Daily result and Alert** are written by a Power Automate flow. The app reads them. An Admin-only **Refresh now** on Alerts and actions calculates today's results from the loaded data and writes them, for use until the flow exists.
+- **Limit rule:** one rule per limit group (OPD & ER, INP, ICU). Business unit code "ALL" means any business unit; an ALL rule may not overlap a rule for one business unit (same account, group, dates). A rule with no limit group, business unit code, valid-from, limit or account is skipped and listed on the Limit rules screen.
+- **System settings** are key and value rows: DrillDownMinimum, DefaultWarningFrom, DefaultOverLimitFrom, DefaultMinimumSample, DefaultBusyDay, ChargeBasisConfirmed. Start/End-of-day times are not stored: a Daily summary sent before 12:00 is start-of-day.
+- **Action:** "Assigned to" must be the full name of one Dataverse user. Outcome is the action's note; it is separate from the Activity log note.
+
+**Data fix: approved with conditions on 18 Dec. Nothing is written until the product owner confirms the exact rows shown (nothing changed yet)**
+
+Conditions: add only departments that exist in the feed; the 5 template rows and the sample rows are deleted by the product owner, not by the app or by code; the group of each old rule and the Action type list come from the product owner; role privileges follow the product owner's table (not yet received) and `ENFORCE_DATAVERSE_ROLES` stays false until they say so.
+
+1. Bupa account: set Dotcare account code to the exact contractor value in the feed. Read-only check on 18 Dec of every row (8,913 detail rows and 3 summary rows): the only Contractor Name is `Bupa` (capital B, no leading, trailing or double spaces, no non-breaking spaces).
+2. Department groups: only the departments that exist in the feed, with these exact strings (same check as above): `OPD & ER` (the 3 summary rows), `Outpatient` (5,880 detail rows) and `ER` (3,033 detail rows). Each maps to the limit group OPD & ER and is active. No other department is added.
+3. The 5 existing Bupa rules ("Rule 1" to "Rule 5", limits 1,000 to 5,000 SAR) have no limit group or business unit code, so the app skips them. They were per department; rules are now per limit group, so OPD and ER merge into one OPD & ER rule. The product owner chooses the group of each.
+4. System settings rows for the 6 keys above, with the Value type set as follows: DrillDownMinimum and DefaultMinimumSample are Whole number; DefaultWarningFrom, DefaultOverLimitFrom and DefaultBusyDay are Percent; ChargeBasisConfirmed is Text. **DrillDownMinimum = 10 and DefaultBusyDay = 130 are placeholders** (not business decisions); the others are 95, 100, 50 and false. The 5 template rows (Theme, PageSize, Alerts, StartDate, Language) are not used and are deleted by the product owner (`pac` has no row-delete command).
+5. Do not touch the 5 sample rows in Daily result, Alert, Action and Activity log until the product owner confirms.
+6. **What the tables held on 18 Dec (read-only counts), which is all the live app can show:** Account 15, none with a Dotcare account code (the app uses only those that have one, so it shows no account). Limit rule 5, none with a limit group or business unit code (all skipped). Department group 0 (every SQL department is unmapped). System settings 5 template rows (defaults are used). Action type 0 (the Create action form has no type to choose). Alert subscription 0. Subscription recipient 0. Daily result, Alert, Action and Activity log 5 sample rows each (read and shown as they are). Snapshot summary 3 rows, details 8,913 rows. Users 335 enabled interactive.
+
+**Still to decide or build**
+
+- Where BU codes and care units are stored (no table yet).
+- Forecast method and patient reference (kept in the session only).
+- Account owner team, and the Action type Service scope and Segment (no columns; hidden in the live forms).
+- The subscription "from day" uses the row's created date.
+- Questions for the database and IT teams: the INP and ICU source (patient-nights and a unit per charge), a contractor code instead of the name, and why the 16 and 17 Dec summaries are identical.
+- Security roles at go-live: see the go-live steps above. Give User Create/Write on Alert and Action, Admin Create/Write on the setup tables, and everyone Read on all Insurance Limit Control tables and on User.
 
 ## Run and check
 
@@ -198,26 +189,28 @@ npm install
 npm run dev                      # http://localhost:3000 (if taken: npx vite --port 3100 --strictPort)
 npm run build                    # typecheck + single-file build into dist/
 npm run test:calc                # calculation checks (SQL snapshots, roles, data model, Bupa only) + 20 V7 replay checks
-ILC_URL=http://localhost:3100/ npm run e2e   # 173 browser checks (Part D checklist, TA shell, SQL snapshots, roles, departments)
+ILC_URL=http://localhost:3100/ npm run e2e   # 174 browser checks (Part D checklist, TA shell, SQL snapshots, roles, departments)
 ```
 
-- All of the above passed on 18 Dec. There is no lint script.
+- Build and calculation checks pass. E2E: 173 of 174 on 18 Dec with Chrome 160; the one failure is "No console or page errors", caused by the dev server's missing `/favicon.ico` (index.html has no icon link). It is not caused by the app code.
+- The live Dataverse code only runs inside the Power Apps host, so it is not covered by these checks. Test it in the host (`npm run build`, then push).
+- There is no lint script.
 - On Windows, stopping a background `vite` task can leave its node process running and holding the port. Find it by its command line (`vite --port 3100`) and stop that process.
 
 ## Tools for Dataverse (read and data only)
 
-- **Power Platform CLI:** `%LOCALAPPDATA%\PacCLI\pkg\tools\pac.exe` (v2.17.1), with an auth profile named `ILC` for the environment above. Run it from PowerShell; XML arguments break in Git Bash.
+- **Power Platform CLI:** `pac` v2.12.1 is on PATH (dotnet tool, the only copy on this machine as checked on 18 Dec) and has `pac code add-data-source`. It has **no `pac data` command** (an earlier note mentioned v2.17.1 with `pac data` at `%LOCALAPPDATA%\PacCLI\pkg\tools\pac.exe`; that folder does not exist here). It cannot write rows. `pac org fetch` takes `--xml` or `--xmlFile` only (paging goes in the `<fetch count page>` attributes) and crashes with a stack overflow when more than about 6,000 rows come back, so read big tables in slices (for example by date). The active auth profile must be the "DT New" environment above (`pac auth list`); never create or change auth profiles. XML arguments break in Git Bash; with `pac org fetch` leave out `top` (it conflicts with paging).
 - **Commands used:**
   - `pac org fetch --xml` to read data;
   - `pac solution export --name InsuranceLimitControl` to review the solution;
-  - `pac data export` / `pac data import` (CMT format) for data updates the product owner asked for. Leave out the `etc` attribute in the schema file, or the export fails.
-- **Adding a table as a data source:** `npx pa app add data-source --connector dataverse --table <logical name>`. This generates the service, model, schema and `power.config.json` entry.
+  - Data writes are not possible with `pac` 2.12.1. Rows are created or changed from the app's own Settings screens (System settings, Department groups), the maker portal, or another method the product owner approves. Where `pac data export` / `pac data import` (CMT format) exists, leave out the `etc` attribute in the schema file, or the export fails.
+- **Adding or refreshing a table as a data source:** `pac code add-data-source -a dataverse -t <logical name>`. This generates the service, model, schema and `power.config.json` entry. Never edit `src/generated` by hand. Remove one with `pac code delete-data-source`.
 - **Rule:** schema changes always wait for the product owner's approval.
 
 ## Open items
 
 - The Dataverse approval list above.
-- Connect the setup tables (accounts, limit rules, subscriptions, settings, mappings) once they exist. Until then, Bupa's limit and the department mappings live only in the app's mock setup.
+- The data fix (see above). Until the rules have a limit group and business unit code, the live Limit rules screen lists them as skipped.
 - Make the monitored month follow the latest DataDate instead of the fixed December 2026 (`src/domain/calendar.ts`).
 - Remove the dummy insurers from the demo, teaching and V7 data sets if the product owner wants this, rewriting the checks around Bupa.
 - Part C "later" changes (L1–L9) of the build guide.

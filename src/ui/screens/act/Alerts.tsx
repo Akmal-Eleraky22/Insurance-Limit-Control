@@ -46,6 +46,7 @@ export function Alerts() {
   return (
     <>
       <PageHead title="Alerts and actions" sub={`Operational alerts and actions up to ${fmtDay(c.asof)}. ${c.title}`}>
+        {c.live && c.perms.editSetup && <Button icon="refresh" disabled={c.refreshing} title="Calculates today's results from the loaded data and writes Daily results and Alerts. A Power Automate flow normally does this." onClick={() => void c.refreshNow()}>{c.refreshing ? "Refreshing…" : "Refresh now"}</Button>}
         {c.perms.createAction && c.rule && <Button kind="primary" icon="plus" onClick={() => c.setActionDraft({})}>Create action</Button>}
       </PageHead>
       <Safety />
@@ -193,7 +194,7 @@ function AlertDetail({ a }: { a: Alert }) {
         <Card title="Sent to" icon="send" sub={`${d.text}, through Alert subscriptions. Messages carry no patient details.`}>
           {!d.subs.length ? <Empty title="No subscription covers this alert" icon="users">{c.perms.editSetup ? "Add one in Settings › Alert subscriptions." : "An Admin sets this up in Alert subscriptions."}</Empty> : (
             <div className="tw"><table className="dt compact" data-alert-recipients><thead><tr><th>People</th><th>Subscription</th></tr></thead>
-              <tbody>{d.subs.map((s) => <tr key={s.id}><td>{peopleFor(s, c.people, !!a.scope?.doc).map((p) => <div key={p.id}><b>{p.name}</b></div>)}{s.teamsLink && <span className="sub">+ Teams chat or channel</span>}</td><td>{SUBSCRIPTION_TYPE_LABEL[s.type]}<span className="sub">{s.id} · {s.sendWhen.map((w) => (w === "warning" ? "Warning" : "Over limit")).join(", ")}</span></td></tr>)}</tbody></table></div>
+              <tbody>{d.subs.map((s) => <tr key={s.id}><td>{peopleFor(s, c.people, !!a.scope?.doc).map((p) => <div key={p.id}><b>{p.name}</b></div>)}{s.teamsLink && <span className="sub">+ Teams chat or channel</span>}</td><td>{SUBSCRIPTION_TYPE_LABEL[s.type]}<span className="sub">{s.id}{s.sendWhen ? " · " + ALERT_LABEL[s.sendWhen] : ""}</span></td></tr>)}</tbody></table></div>
           )}
           {a.scope?.doc && <p className="note" style={{ marginTop: 8 }}>Doctor-level alert: sent only to the Insurance team and OPD Coordinators.</p>}
           {c.perms.editSetup && <div style={{ marginTop: 10 }}><Button size="sm" icon="settings" onClick={() => c.go("subscriptions")}>Manage in Alert subscriptions</Button></div>}

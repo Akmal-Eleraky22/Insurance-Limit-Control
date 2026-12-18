@@ -1,8 +1,10 @@
 # Dataverse readiness
 
-Screens never touch data directly. They read `useApp()` (src/state/AppStore.tsx), which calls the repository interfaces in `src/data/repositories.ts`. Phase 2 replaces the mock implementations one repository at a time and flips the switch in `src/config/dataSources.ts`.
+Screens never touch data directly. They read `useData()` (src/state/AppStore.tsx), which calls the repository interfaces in `src/data/repositories.ts`. The mock implementations are replaced one repository at a time with the switches in `src/config/dataSources.ts`.
 
 No Insurance Limit Control logical names have been invented. Names confirmed from the solution are in `src/config/dataverseTables.ts`; unknown names are `null`. The table-by-table review is in `docs/DATAVERSE-SOLUTION-REVIEW.md`.
+
+**Live data (18 Dec).** The setup and operations repositories read and write Dataverse only inside the Power Apps host and only for the "SQL snapshots" data set (`liveSetup()` in `src/data/index.ts`). Setup and operations must both be set to "dataverse" or both to "mock". Generated services are in `src/generated` (made with `pac code add-data-source`, never edited); the repositories are `src/data/dataverse/setupDataverse.ts` and `operationsDataverse.ts`, with named choice constants in `choices.ts` and shared helpers in `common.ts`.
 
 ## Security roles (connected)
 
@@ -32,7 +34,7 @@ Since December 2026 the figures come from SQL (DWH) through two Power Platform D
 
 How the app reads them:
 
-- **Where.** In the Power Apps host the "SQL snapshots" data set reads Dataverse and is the default. Outside the host (npm run dev, e2e) the same data set uses a test copy built from the demo data (`src/data/mock/testSnapshots.ts`), with a missing day and a reloaded day to exercise the edge cases.
+- **Where.** In the Power Apps host the "SQL snapshots" data set reads Dataverse, is the default and is the only data set offered (the dummy data sets exist only outside the host). Outside the host (npm run dev, e2e) the same data set uses a test copy built from the demo data (`src/data/mock/testSnapshots.ts`), with a missing day and a reloaded day to exercise the edge cases.
 - **Summary.** Read once for the month (`statecode eq 0`, DataDate in the month). One row per DataDate, contractor and department; if a DataDate was loaded twice the latest `createdon` wins. The daily steps between snapshots are spread evenly, so month-to-date figures are exact on every snapshot day; days before the first snapshot and days without one are estimates.
 - **Details.** Read for one DataDate at a time (the snapshot on or before the as-of day) and cached. The details are **not** unique on contractor, medical department, specialty, doctor and service (the real data has such rows), so rows are never de-duplicated by value: only an older load of the same DataDate and contractor (created more than 60 minutes before the newest load) is dropped.
 - **Mapping.** Contractor is matched to the account's code (`dotcareCode` = the contractor name as SQL writes it until SQL provides a code). Department ("OPD & ER" in the summary, "Outpatient" / "ER" in the details) is matched through the department mapping to a limit group. Unmatched values are listed under Unmapped source values and left out.
@@ -54,11 +56,27 @@ Checked on the real rows (18 Dec 2026, read only): 2 summary rows (Bupa · OPD &
 
 The Business Unit table has no Dotcare code column. BU, department and care-unit Dotcare codes are held in the Insurance Limit Control mapping (`buMappings`, `departmentMappings`, `careUnits`), keyed by the Dataverse record id. When switching BUs to Dataverse, the mapping rows must reference real `businessunitid` values (the mock uses `bu-ahj`, `bu-2`).
 
-## Methods to implement per table (being created)
+## Methods per table (setup and operations connected 18 Dec)
+
+Connected: Account, Limit rule, Department group, Action type, System settings, Alert subscription, Daily result, Alert, Action, Activity log. Not connected (kept in the session): BU code mappings, care units, reschedule items, next-month requests, notifications, month close, and planning. The people of a subscription are connected (see below).
+
+**Subscription recipients (`ilc_subscriptionrecipient`, connected 18 Dec).** One row per person per subscription (alternate key: Alert subscription + Recipient), with a lookup to Alert subscription (`ilc_Alertsubscription@odata.bind`) and a lookup to User (`ilc_Recipient@odata.bind`). The primary column (Recipient ID, autonumber SR-0001) is filled in by Dataverse. The many-to-many `ilc_alertsubscription_systemuser` is not used and not expanded.
+
+- **Read:** every recipient row (any state) with its two lookups. A failed read stops the Setup load on purpose: subscriptions shown without people could be saved with nobody and delete every row. The names of the recipients are read from `systemuser` by id, so a disabled user still shows by name, marked "(disabled)".
+- **Save a subscription:** the subscription is saved first. Then three lists are compared (`src/data/dataverse/recipientDiff.ts`): the people the form was opened with (the form keeps them), the people chosen when the admin saves, and the rows stored right now (read again just before). A stored row is deleted only for a person who was there at open and whom the admin removed. A row is created only for a person the admin added who is not stored yet. Everyone else is left alone: a person someone else added meanwhile keeps their row, and a row someone else deleted is not put back. If nothing was added or removed, nothing is read or written, so turning a subscription on or off leaves the recipients alone. If some rows fail, the others are kept and the message says the subscription itself was saved.
+- **Remove a subscription:** its recipient rows are deleted first (the relationship is Restrict Delete), then the subscription. If a row cannot be deleted the subscription is kept.
+- **Picker:** the enabled users (`isdisabled eq false and accessmode ne 4`, so no application or system accounts), read only, with the role they hold (directly or through a team) for the doctor-level rule. A person without an Insurance Limit Control role is still listed ("No app role"). Outside the host and for the other data sets the mock directory is used.
+- **Privileges:** Admin needs Create, Read and Delete on Subscription recipient (the row sets two lookups, so it also needs Append on it and Append To on Alert subscription and User); User and View Only need Read.
+
+- **Daily result and Alert are written by a Power Automate flow.** The app reads them, and writes only the acknowledgement. The Admin-only "Refresh now" writes today's results for use until the flow exists (it updates the row for the same rule and date, and creates an Alert only when none exists for that Daily result, event and subscription).
+- **Choices** are written through named maps built from the generated models; no choice number is written in the code. Lookups use `@odata.bind` (`ilc_LimitRuleID@odata.bind` and so on). The multi-select Levels column is written as a comma-separated string.
+- **Unusable rows** (a rule without limit group or business unit code, for example) are skipped and listed on the Limit rules screen.
+
+The table below is the original list for the mock; the status above is current.
 
 | Repository method | Table(s) | Read / write | Used by |
 |---|---|---|---|
-| `ReferenceDataRepository.listPeople()` | System user + security roles | read | Alert subscriptions › People |
+| `ReferenceDataRepository.listPeople()` | **Connected** when the setup is live: enabled `systemuser` + their roles (`peopleDataverse.ts`) | read | Alert subscriptions › People |
 | `UserRepository.currentUser()` | **Connected** in the host: `systemuser` + `team` (see Security roles) | read | role, menu, every action |
 | `SetupRepository.load()` | Account, Limit rule, Alert subscription, Action type, General setting, Dotcare code mapping, Care unit | read | every screen |
 | `upsert("accounts" \| "rules" \| "subscriptions" \| "actionTypes" \| "buMappings" \| "departmentMappings" \| "careUnits", record)` | the matching table | create / update | Settings forms, Unmapped Dotcare codes › Save |
@@ -79,7 +97,7 @@ The Business Unit table has no Dotcare code column. BU, department and care-unit
 ## Notes for the real data
 
 - **Alerts** are calculated by the engine from daily status (replayed per day). In production the "Daily status" and "Alert" tables can be written by a scheduled job; the UI only needs alert ids and acknowledgement records.
-- **Alert subscriptions** drive delivery. Instant alerts: when an Alert row is created, a flow finds active subscriptions whose scope matches and whose Send when covers the alert (expected types follow Warning / Over limit), posts to the Teams link and/or chats the people, and writes an Activity log row "Message sent". A subscription with a specialty, doctor or diagnosis also raises alerts for that level; doctor-level subscriptions only reach the Insurance team and OPD Coordinators.
+- **Alert subscriptions** drive delivery. Instant alerts: when an Alert row is created, a flow finds active subscriptions whose scope matches and whose Send when (one alert type) equals the alert's Event, posts to the Teams link and/or chats the people, and writes an Activity log row "Message sent". A subscription with a specialty, doctor or diagnosis also raises alerts for that level; doctor-level subscriptions only reach the Insurance team and OPD Coordinators.
 - **Summaries** (Start-of-day, End-of-day) are content builders in `domain/engine/summaries.ts`, one per summary subscription at its send time. They are not alerts.
 - **Activity log** rows written by the system (Alert raised, Message sent) are derived in the mock; in production the flows write them.
 - **Daily unmapped check** (`domain/engine/mapping.ts › unmappedCheck`) needs, per visit: visit id, day, account code, BU code, department code, unit code, visit type; and per charge line: unit code.

@@ -8,7 +8,6 @@ import type { IGetOptions, IGetAllOptions } from '../models/CommonModels';
 import type { IOperationResult } from '@microsoft/power-apps/data';
 import type { TeamsBase, Teams } from '../models/TeamsModel';
 import { dataSourcesInfo } from '../../../.power/schemas/appschemas/dataSourcesInfo';
-import { deserializeMultiSelectPicklistFields, serializeMultiSelectPicklistFields } from '@microsoft/power-apps/data';
 import { getClient } from '@microsoft/power-apps/data';
 
 
@@ -16,28 +15,21 @@ export class TeamsService {
   private static readonly dataSourceName = 'teams';
 
   private static readonly client = getClient(dataSourcesInfo);
-  private static readonly multiSelectPicklistFields = ['cr603_applicationtag'] as const;
 
   public static async create(record: Omit<TeamsBase, 'teamid'>): Promise<IOperationResult<Teams>> {
-    const result = await TeamsService.client.createRecordAsync<Record<string, unknown>, Teams>(
+    const result = await TeamsService.client.createRecordAsync<Omit<TeamsBase, 'teamid'>, Teams>(
       TeamsService.dataSourceName,
-      serializeMultiSelectPicklistFields(record as unknown as Record<string, unknown>, TeamsService.multiSelectPicklistFields)
+      record
     );
-    if (result.data) {
-      deserializeMultiSelectPicklistFields(result.data as unknown as Record<string, unknown>, TeamsService.multiSelectPicklistFields);
-    }
     return result;
   }
 
   public static async update(id: string, changedFields: Partial<Omit<TeamsBase, 'teamid'>>): Promise<IOperationResult<Teams>> {
-    const result = await TeamsService.client.updateRecordAsync<Record<string, unknown>, Teams>(
+    const result = await TeamsService.client.updateRecordAsync<Partial<Omit<TeamsBase, 'teamid'>>, Teams>(
       TeamsService.dataSourceName,
       id,
-      serializeMultiSelectPicklistFields(changedFields as unknown as Record<string, unknown>, TeamsService.multiSelectPicklistFields)
+      changedFields
     );
-    if (result.data) {
-      deserializeMultiSelectPicklistFields(result.data as unknown as Record<string, unknown>, TeamsService.multiSelectPicklistFields);
-    }
     return result;
   }
 
@@ -53,9 +45,6 @@ export class TeamsService {
       id,
       options
     );
-    if (result.data) {
-      deserializeMultiSelectPicklistFields(result.data as unknown as Record<string, unknown>, TeamsService.multiSelectPicklistFields);
-    }
     return result;
   }
 
@@ -64,7 +53,6 @@ export class TeamsService {
       TeamsService.dataSourceName,
       options
     );
-    result.data?.forEach(record => deserializeMultiSelectPicklistFields(record as unknown as Record<string, unknown>, TeamsService.multiSelectPicklistFields));
     return result;
   }
 

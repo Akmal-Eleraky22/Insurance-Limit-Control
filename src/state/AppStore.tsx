@@ -5,14 +5,14 @@
  * All calculations come from src/domain/engine; nothing is computed ad hoc in screens.
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { createRepositories, defaultScenario, SCENARIOS, type Repositories, type ScenarioDef } from "../data";
+import { availableScenarios, createRepositories, defaultScenario, SCENARIOS, type Repositories, type ScenarioDef } from "../data";
 import type { SetupCollection, SetupSingleton } from "../data/repositories";
-import { DIM, iso, isoToDay } from "../domain/calendar";
+import { DIM, fmtISO, iso, isoToDay } from "../domain/calendar";
 import { GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, registerValueNames, TEAM_AUDIENCE, valName } from "../domain/constants";
 import { alertMessages, alertRaisedEntries, operationalAlerts, sortAlerts, subscriptionAlerts } from "../domain/engine/alerts";
 import { fieldValue, level, pathText } from "../domain/engine/drill";
 import { simulateExecution, type ExecutionResult } from "../domain/engine/execution";
-import { evaluate, ruleOnDay, type Evaluation } from "../domain/engine/limits";
+import { dayRows, evaluate, ruleOnDay, type Evaluation } from "../domain/engine/limits";
 import { buildReadModel, ruleKey, withExtraLines, type ReadModel, type ResolvedLine, type RuleIndex, type VT } from "../domain/engine/readModel";
 import { unmappedCheck, type UnmappedCode } from "../domain/engine/mapping";
 import { buildSnapshotModel, detailValues, filterDetails, resolveDetails, snapshotDateOn, SOURCE_BU } from "../domain/engine/snapshots";
@@ -21,8 +21,8 @@ import { shortDay } from "../domain/calendar";
 import { navigationItems, navigationTree, screenFromHash, screenHref } from "../navigation";
 import { SCREENS, permsFor, roleKey, roleLabel, rolesFor, type AlertTab, type Perms, type Role, type ScreenId } from "../domain/permissions";
 import type {
-  Action, ActivityEntry, Alert, AlertSubscription, BusinessUnit, DotcareFeed, DuplicateCodeAttempt, LimitGroup, LimitRule,
-  MonthCloseSnapshot, Operations, Person, PlanState, PlanVersion, Prospect, RescheduleItem, Scope, ScopeField, Setup, SnapshotDetailRow, SnapshotSummaryRow, WhatIfContract,
+  Action, ActivityEntry, Alert, BusinessUnit, DailyResult, DotcareFeed, DuplicateCodeAttempt, LimitGroup, LimitRule,
+  MonthCloseSnapshot, Operations, Person, PlanState, PlanVersion, Prospect, RescheduleItem, RowAlertDraft, Scope, ScopeField, Setup, SnapshotDetailRow, SnapshotSummaryRow, WhatIfContract,
 } from "../domain/types";
 
 export interface Selection { accountId: string; buId: string; group: LimitGroup }
@@ -40,6 +40,8 @@ const byNewest = (a: ActivityEntry, b: ActivityEntry) => b.day - a.day || (b.tim
 
 interface Data {
   repos: Repositories;
+  /** Which parts read and write the real Dataverse tables (Setup, and Operations: alerts, actions, Activity log). */
+  live: { setup: boolean; operations: boolean };
   bus: BusinessUnit[];
   people: Person[];
   setup: Setup;
@@ -77,8 +79,8 @@ function useAppState() {
   const [mappingTab, setMappingTab] = useState("unmapped");
   const [toast, setToast] = useState("");
   const [actionDraft, setActionDraft] = useState<Partial<Action> & { level?: boolean } | null>(null);
-  /** Add-subscription form opened from a drill-down row (pre-filled with the row's scope). */
-  const [subscriptionDraft, setSubscriptionDraft] = useState<Partial<AlertSubscription> | null>(null);
+  /** The "Put an alert on …" popup opened from a drill-down row: the row's scope and how it stands today. */
+  const [subscriptionDraft, setSubscriptionDraft] = useState<RowAlertDraft | null>(null);
   /** Portfolio what-if (session only): overrides per rule id and extra contracts. Never saved to Setup. */
   const [whatIf, setWhatIf] = useState<{ rows: Record<string, { N: number; C: number; L: number }>; extra: WhatIfContract[] }>({ rows: {}, extra: scenario.portfolioExtras });
   const loadNo = useRef(0);
@@ -122,13 +124,14 @@ function useAppState() {
       needsDefault.current = true;
       setProspects({});
       setWhatIf({ rows: {}, extra: sc.portfolioExtras.map((x) => ({ ...x })) });
-      setData({ repos, bus, people, setup, initialSetup: setup, feed, snap: snapSet ? { summary, kind: repos.snapshots.kind } : null, ops, plans });
+      setData({ repos, live: repos.live || { setup: false, operations: false }, bus, people, setup, initialSetup: setup, feed, snap: snapSet ? { summary, kind: repos.snapshots.kind } : null, ops, plans });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
   }, []);
   useEffect(() => { load(scenario); }, [scenario, load]);
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3800); return () => clearTimeout(t); }, [toast]);
+  // Long messages (a failed save names its reason) stay longer.
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), Math.min(12000, Math.max(3800, toast.length * 70))); return () => clearTimeout(t); }, [toast]);
 
   const say = (t: string) => setToast(t);
   const roles: Role[] = useMemo(() => rolesFor(data?.bus || [], laterPhases), [data?.bus, laterPhases]);
@@ -223,8 +226,10 @@ function useAppState() {
   /* ---------- Alerts, notifications, summaries, mapping check ---------- */
   const alerts: Alert[] = useMemo(() => {
     if (!data) return [];
+    // Live: the alerts are the rows stored in Dataverse (written by the flow or by Refresh now), up to the As-of day.
+    if (data.ops.alerts) return sortAlerts(data.ops.alerts.filter((a) => a.day <= asof));
     return sortAlerts(operationalAlerts(data.setup, data.bus, indexOf, asof).concat(subscriptionAlerts(data.setup, data.bus, indexOf, asof, valName)));
-  }, [data?.setup, data?.bus, indexOf, asof]);
+  }, [data?.setup, data?.bus, data?.ops.alerts, indexOf, asof]);
   /** Every alert is open until someone acknowledges it (no "needs acknowledgement" setting). */
   const isOpen = (a: Alert) => !data?.ops.acks[a.id];
   /** Alerts within the user's scope (an OPD Coordinator sees their own BU). */
@@ -278,8 +283,15 @@ function useAppState() {
     return [...new Set(xs.flatMap((x) => (x ? x.lines : [])).filter((l) => Object.entries(filter).every(([fk, fv]) => !fv || fieldValue(l, fk as ScopeField) === fv)).map((l) => fieldValue(l, k)))].filter(Boolean).sort();
   };
 
+  /** The people of the picker, plus the recipients whose Dataverse user is disabled (marked inactive, so their subscriptions still show their names). */
+  const allPeople = useMemo(() => {
+    const list = data?.people || [], have = new Set(list.map((p) => p.id.toLowerCase()));
+    return list.concat((data?.setup.recipientPeople || []).filter((p) => !have.has(p.id.toLowerCase())).map((p) => ({ ...p, inactive: true })));
+  }, [data?.people, data?.setup.recipientPeople]);
+
   const scheduled = useMemo(() => {
-    if (!data) return { activity: [] as ActivityEntry[], contents: [] as SummaryContent[] };
+    // Live: the summaries are sent by a flow that does not exist yet, so nothing is simulated here.
+    if (!data || data.live.operations) return { activity: [] as ActivityEntry[], contents: [] as SummaryContent[] };
     return scheduledMessages({
       setup: data.setup, bus: data.bus, people: data.people, indexOf, alerts, actions: data.ops.actions, acks: data.ops.acks,
       unmappedFirstSeen: unmapped.codes.map((u) => ({ code: u.code, codeType: u.codeType, firstDay: u.firstDay, visits: u.visits })), accountName: names.account, buName: names.bu,
@@ -292,6 +304,8 @@ function useAppState() {
    */
   const activity: ActivityEntry[] = useMemo(() => {
     if (!data) return [];
+    // Live: exactly the rows stored in the Activity log table. Nothing is simulated.
+    if (data.live.operations) return data.ops.activity.slice().sort(byNewest);
     const tasks: ActivityEntry[] = data.ops.notes.filter((n) => n.day <= asof).map((n) => ({ at: `${shortDay(n.day)} ${n.time || "—"}`, day: n.day, time: n.time || "00:00", user: "System", event: "Message sent", recordType: n.kind === "plan" ? "Recovery plan" : "Action", record: n.id, field: "", old: "", new: `${n.title}. ${n.body}`, note: `To ${n.audience} (${n.channel})` }));
     return data.ops.activity.concat(alertRaisedEntries(alerts, names), alertMessages(alerts, data.setup, data.people, names, (a) => pathText(a.scope, valName)), scheduled.activity, tasks).sort(byNewest);
   }, [alerts, data?.setup, data?.people, data?.ops.activity, data?.ops.notes, scheduled, names, asof]);
@@ -397,6 +411,8 @@ function useAppState() {
     setDrillState(blankDrill);
   };
   const reset = () => { changeScenario(scenario.id); load(scenario); say("Demo reset to its starting data."); };
+  /** Live data: read every table again. */
+  const reload = () => { load(scenario); say("Data reloaded from Dataverse."); };
   /** Test tools only (outside the Power Apps host): act as another role. */
   const pickRole = (id: string) => {
     if (!user?.testTools) return;
@@ -432,13 +448,20 @@ function useAppState() {
   const reloadOps = async (d: Data) => { const ops = await d.repos.operations.load(); setData((cur) => (cur ? { ...cur, ops } : cur)); };
   const reloadSetup = async (d: Data) => { const setup = await d.repos.setup.load(); setData((cur) => (cur ? { ...cur, setup } : cur)); };
 
+  /** Run a write. A failure (permission, duplicate key, missing record) is shown with its reason instead of being lost. */
+  const attempt = async <T,>(doing: string, fn: () => Promise<T>): Promise<T | undefined> => {
+    try { return await fn(); } catch (e) { say(`${doing} failed: ${e instanceof Error ? e.message : String(e)}`); return undefined; }
+  };
+
   const ack = async (a: Alert) => {
     if (!data || !perms.ack) return;
     if (data.ops.acks[a.id]) return;
-    await data.repos.operations.acknowledge(a.id, { by: userName, at: stamp(), day: asof });
-    await logActivity(data, [{ event: "Alert acknowledged", recordType: "Alert", record: a.id, field: "Acknowledged", old: "Open", new: "Acknowledged" }]);
-    await reloadOps(data);
-    say("Alert acknowledged");
+    await attempt("Acknowledge", async () => {
+      await data.repos.operations.acknowledge(a.id, { by: userName, at: stamp(), day: asof });
+      await logActivity(data, [{ event: "Alert acknowledged", recordType: "Alert", record: a.id, field: "Acknowledged", old: "Open", new: "Acknowledged" }]);
+      await reloadOps(data);
+      say("Alert acknowledged");
+    });
   };
   const avgAt = (a: Pick<Action, "accountId" | "buId" | "group" | "scope">, d: number) => {
     if (!data) return null;
@@ -450,31 +473,37 @@ function useAppState() {
   };
   const addAction = async (a: Omit<Action, "id" | "status" | "note" | "createdDay" | "before" | "history">) => {
     if (!data || !perms.createAction) return;
-    const id = "AC-" + String(data.ops.actions.length + 1).padStart(3, "0");
-    const action: Action = { ...a, id, status: "Open", note: "", createdDay: asof, before: avgAt(a, asof), history: [{ status: "Open", by: userName, at: stamp() }] };
-    await data.repos.operations.upsertAction(action);
-    const where = `${names.account(a.accountId)} · ${names.bu(a.buId)} · ${GROUP_LABEL[a.group]}`;
-    await data.repos.operations.addNotification({
-      id: "N-" + id, day: asof, time: "", kind: "task", channel: "Task", audience: TEAM_AUDIENCE[a.owner] || "Insurance team", buId: a.buId,
-      title: `Action ${id} assigned: ${a.type}`,
-      body: `${where}${pathText(a.scope, valName) && a.owner !== "Contact Center" ? ", " + pathText(a.scope, valName) : ""}. ${a.direction || "No direction"}. Due ${a.due}. Clinically necessary care is never delayed or reduced for financial reasons.`,
+    await attempt("Create action", async () => {
+      const id = "AC-" + String(data.ops.actions.length + 1).padStart(3, "0");
+      // The action belongs to the limit rule in force on its date (Dataverse: Limit rule link).
+      const ruleId = ruleOnDay(data.setup, a.accountId, a.buId, a.group, asof)?.id;
+      const action: Action = { ...a, id, ruleId, status: "Open", note: "", createdDay: asof, before: avgAt(a, asof), history: [{ status: "Open", by: userName, at: stamp() }] };
+      await data.repos.operations.upsertAction(action);
+      const where = `${names.account(a.accountId)} · ${names.bu(a.buId)} · ${GROUP_LABEL[a.group]}`;
+      await data.repos.operations.addNotification({
+        id: "N-" + id, day: asof, time: "", kind: "task", channel: "Task", audience: TEAM_AUDIENCE[a.owner] || "Insurance team", buId: a.buId,
+        title: `Action ${id} assigned: ${a.type}`,
+        body: `${where}${pathText(a.scope, valName) && a.owner !== "Contact Center" ? ", " + pathText(a.scope, valName) : ""}. ${a.direction || "No direction"}. Due ${a.due}. Clinically necessary care is never delayed or reduced for financial reasons.`,
+      });
+      await logActivity(data, [{ event: "Action created", recordType: "Action", record: id, field: "Owner", old: "", new: a.owner, note: `${a.type}${a.alertId ? " · from " + a.alertId : ""}` }]);
+      await reloadOps(data);
+      say(`Action created: ${id} sent to ${a.owner}.`);
     });
-    await logActivity(data, [{ event: "Action created", recordType: "Action", record: id, field: "Owner", old: "", new: a.owner, note: `${a.type}${a.alertId ? " · from " + a.alertId : ""}` }]);
-    await reloadOps(data);
-    say(`Action created: ${id} sent to ${a.owner}.`);
   };
   const updateAction = async (id: string, p: Partial<Action>) => {
     if (!data || !(perms.createAction || perms.team)) return;
     const a = data.ops.actions.find((q) => q.id === id);
     if (!a) return;
-    const next: Action = { ...a, ...p, history: p.status && p.status !== a.status ? a.history.concat([{ status: p.status, by: userName, at: stamp() }]) : a.history };
-    await data.repos.operations.upsertAction(next);
-    const rows: LogChange[] = [];
-    if (next.status !== a.status) rows.push({ event: "Action status changed", recordType: "Action", record: id, field: "Status", old: a.status, new: next.status });
-    if (next.owner !== a.owner || next.assigned !== a.assigned) rows.push({ event: "Action reassigned", recordType: "Action", record: id, field: "Assigned to", old: [a.owner, a.assigned].filter(Boolean).join(" · "), new: [next.owner, next.assigned].filter(Boolean).join(" · ") });
-    await logActivity(data, rows);
-    await reloadOps(data);
-    say(`${id} updated.`);
+    await attempt("Update action", async () => {
+      const next: Action = { ...a, ...p, history: p.status && p.status !== a.status ? a.history.concat([{ status: p.status, by: userName, at: stamp() }]) : a.history };
+      await data.repos.operations.upsertAction(next);
+      const rows: LogChange[] = [];
+      if (next.status !== a.status) rows.push({ event: "Action status changed", recordType: "Action", record: id, field: "Status", old: a.status, new: next.status });
+      if (next.owner !== a.owner || next.assigned !== a.assigned) rows.push({ event: "Action reassigned", recordType: "Action", record: id, field: "Assigned to", old: [a.owner, a.assigned].filter(Boolean).join(" · "), new: [next.owner, next.assigned].filter(Boolean).join(" · ") });
+      await logActivity(data, rows);
+      await reloadOps(data);
+      say(`${id} updated.`);
+    });
   };
   const saveFlex = async (appt: { id: string; patientId: string; specialty: string; day: number }, flexible: "Yes" | "No", reason: string, rk: string) => {
     if (!data || !perms.flex) return;
@@ -518,21 +547,62 @@ function useAppState() {
   /** Save Setup records through the repository and write one Activity log row per changed field. */
   const saveSetup = async (ops: SetupOp[], changes: LogChange[], msg = "Saved") => {
     if (!data || !perms.editSetup) return false;
-    for (const o of ops) {
-      if (o.kind === "upsert") await data.repos.setup.upsert(o.collection, o.record as never);
-      else if (o.kind === "remove") await data.repos.setup.remove(o.collection, o.id);
-      else await data.repos.setup.saveSingleton(o.name, o.value as never);
-    }
-    await logActivity(data, changes);
-    await reloadSetup(data);
-    await reloadOps(data);
-    say(msg);
-    return true;
+    const done = await attempt("Save", async () => {
+      try {
+        for (const o of ops) {
+          if (o.kind === "upsert") await data.repos.setup.upsert(o.collection, o.record as never);
+          else if (o.kind === "remove") await data.repos.setup.remove(o.collection, o.id);
+          else await data.repos.setup.saveSingleton(o.name, o.value as never);
+        }
+      } catch (e) {
+        // A write can be saved in part (a subscription saved but one recipient not): show what is stored now, then report the failure.
+        await reloadSetup(data).catch(() => undefined);
+        throw e;
+      }
+      await logActivity(data, changes);
+      await reloadSetup(data);
+      await reloadOps(data);
+      say(msg);
+      return true;
+    });
+    return !!done;
+  };
+  /**
+   * Admin-only "Refresh now" (Dataverse only): calculate the Daily result of every limit rule for the As-of day and store
+   * it, with the alerts of that day that are not stored yet. The normal writer is a Power Automate flow; the app never
+   * does this by itself.
+   */
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshNow = async () => {
+    if (!data || !perms.editSetup || !data.live.operations || !data.repos.operations.refreshNow || refreshing) return;
+    setRefreshing(true);
+    await attempt("Refresh now", async () => {
+      const now = new Date().toISOString(), daily: DailyResult[] = [];
+      data.setup.accounts.filter((a) => a.active).forEach((a) => data.bus.filter((b) => b.active).forEach((b) => LIMIT_GROUPS.forEach((g) => {
+        const r = ruleOnDay(data.setup, a.id, b.id, g, asof);
+        // A group the data has no source for (INP and ICU on the SQL snapshots) has nothing to store.
+        if (!r || (snapMode && GROUP_UNIT[g] === "night")) return;
+        const x = indexOf(ruleKey(a.id, b.id, g)), e = evaluate(x, r, asof, data.setup.general.forecastMethod);
+        daily.push({
+          ruleId: r.id, date: iso(asof), lastRefresh: now, count: e.N, charge: e.C, limit: r.limit, average: e.avg, headroom: e.headroom, used: e.util, loss: e.loss,
+          statusToday: e.status, statusExpected: e.projStatus, expectedCount: e.proj ? e.proj.N : null, expectedCharge: e.proj ? e.proj.C : null,
+          busyDay: !!dayRows(x, r, asof).find((d) => d.day === asof)?.rush,
+        });
+      })));
+      const stored = new Set(daily.map((d) => d.ruleId));
+      const raised = operationalAlerts(data.setup, data.bus, indexOf, asof).concat(subscriptionAlerts(data.setup, data.bus, indexOf, asof, valName)).filter((a) => a.day === asof && stored.has(a.ruleId));
+      const out = await data.repos.operations.refreshNow!(daily, raised.map((a) => ({ ruleId: a.ruleId, day: a.day, type: a.type, trigger: a.trigger, subscriptionId: a.subscriptionId })));
+      await reloadOps(data);
+      say(`Refreshed ${fmtISO(iso(asof))}: ${out.daily} daily results, ${out.alertsCreated} new alerts${out.alertsExisting ? ` (${out.alertsExisting} already stored)` : ""}.`);
+    });
+    setRefreshing(false);
   };
   const recordDuplicate = async (e: Omit<DuplicateCodeAttempt, "at" | "user">) => {
     if (!data || !perms.editSetup) return;
-    await data.repos.setup.appendDuplicateAttempt({ ...e, at: stamp(), user: userName });
-    await reloadSetup(data);
+    await attempt("Record duplicate code", async () => {
+      await data.repos.setup.appendDuplicateAttempt({ ...e, at: stamp(), user: userName });
+      await reloadSetup(data);
+    });
   };
 
   /* ---------- Planning ---------- */
@@ -582,8 +652,8 @@ function useAppState() {
   };
 
   return {
-    scenario, scenarios: SCENARIOS, changeScenario, reset, loading: !data && !error, error, data, base, names,
-    roles, role, roleId: role.id, pickRole, perms, userName, testTools: !!user?.testTools, laterPhases, showLaterPhases, people: data?.people || [],
+    scenario, scenarios: availableScenarios(), changeScenario, reset, reload, loading: !data && !error, error, data, base, names,
+    roles, role, roleId: role.id, pickRole, perms, userName, testTools: !!user?.testTools, laterPhases, showLaterPhases, people: allPeople,
     /** True when the signed-in user has no Insurance Limit Control role: the app shows No access and loads no data. */
     noAccess: !!user && roleKey(role.id) === "none",
     /** How the role was decided: Insurance Limit Control roles found on the Dataverse user, and whether they could be read. */
@@ -612,6 +682,9 @@ function useAppState() {
     key, rule, x, m, indexOf, alerts, alertsInScope, isOpen, openAlerts, activity, summaries: scheduled.contents, tasks, unmapped, execs, prospects,
     toast, say, actionDraft, setActionDraft, subscriptionDraft, setSubscriptionDraft,
     ack, addAction, updateAction, saveFlex, taskDone, requestNextMonth, setNextMonthStatus, whatIf, setWhatIf, saveSetup, recordDuplicate, avgAt,
+    /** True when Setup and Operations are the real Dataverse tables (SQL snapshots data set inside the Power Apps host). */
+    live: !!data?.live.setup,
+    refreshNow, refreshing,
     planOf, ensureProspects, savePlan, approvePlan, closeMonth, reopenMonth,
     title: data ? `${names.account(sel.accountId)} · ${names.bu(sel.buId)} · ${GROUP_LABEL[sel.group]} · December 2026 to ${iso(asof).slice(8)} Dec` : "",
   };
