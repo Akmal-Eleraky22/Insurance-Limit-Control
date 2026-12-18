@@ -1,7 +1,8 @@
 /**
  * Operations of the real data set (SQL snapshots inside the Power Apps host), read from and saved to Dataverse:
  *   actions          Action (ilc_action)         needs the limit rule and the action type (both Dataverse rows)
- *   acknowledgements Alert (ilc_alert)           one row per acknowledged alert
+ *   alerts           Alert (ilc_alert)           one row per alert detected on the SQL data (recordAlerts);
+ *                                                acknowledging fills that row's Acknowledged by / on
  *   activity         Change Log (ilc_changelog)  one row per Activity log entry
  * Rows not written by the app (placeholder rows, other events) are not read. Column mapping: opsMapping.ts.
  * Reschedule items, next-month requests, notifications and month close belong to later phases: session only.
@@ -11,11 +12,11 @@ import { Ilc_actionsService } from "../../generated/services/Ilc_actionsService"
 import { Ilc_alertsService } from "../../generated/services/Ilc_alertsService";
 import { Ilc_changelogsService } from "../../generated/services/Ilc_changelogsService";
 import { iso } from "../../domain/calendar";
-import type { Acknowledgement, Action, ActivityEntry, Person, Setup } from "../../domain/types";
+import type { Acknowledgement, Action, ActivityEntry, Alert, Person, Setup } from "../../domain/types";
 import type { OperationsRepository } from "../repositories";
 import { isGuid } from "./actionTypeMapping";
 import {
-  ACTION_COLUMNS, actionFromDataverse, actionHistory, actionToDataverse, ALERT_COLUMNS, acknowledgementFromDataverse, acknowledgementToDataverse,
+  ACTION_COLUMNS, actionFromDataverse, actionHistory, actionToDataverse, ALERT_COLUMNS, acknowledgementFromDataverse, acknowledgementToDataverse, alertFromDataverse, alertToDataverse,
   activityFromDataverse, activityToDataverse, CHANGELOG_COLUMNS, ruleForAction, stampOf,
 } from "./opsMapping";
 
@@ -45,16 +46,17 @@ export function createDataverseOperationsRepository(
   base: OperationsRepository,
   ctx: { setup: () => Promise<Setup>; people: () => Promise<Person[]> },
 ): OperationsRepository {
-  /** Action number (AC-…) → row id. */
+  /** Action number (AC-…) → row id. Alert id (AL-…) → row id. */
   let actionRows = new Map<string, string>();
+  let alertRows = new Map<string, string>();
 
   return {
     ...base,
     async load() {
-      const [ops, setup, people, actionRowsRead, alertRows, logRows] = await Promise.all([
+      const [ops, setup, people, actionRowsRead, alertRowsRead, logRows] = await Promise.all([
         base.load(), ctx.setup(), ctx.people(),
         readAll("Actions", (o) => Ilc_actionsService.getAll(o), { select: ACTION_COLUMNS, orderBy: ["createdon desc"] }),
-        readAll("Acknowledged alerts", (o) => Ilc_alertsService.getAll(o), { select: ALERT_COLUMNS, filter: "ilc_ackon ne null" }),
+        readAll("Alerts", (o) => Ilc_alertsService.getAll(o), { select: ALERT_COLUMNS, orderBy: ["createdon asc"] }),
         // The newest 5,000 Activity log rows.
         readAll("Activity log", (o) => Ilc_changelogsService.getAll(o), { select: CHANGELOG_COLUMNS, orderBy: ["createdon desc"] }, 1),
       ]);
@@ -62,7 +64,15 @@ export function createDataverseOperationsRepository(
       const nameOf = (id: string) => names.get(id) || (id ? "Unknown user" : "System");
       const activity = logRows.map((r) => activityFromDataverse(r, nameOf)).filter((e): e is ActivityEntry => !!e);
       const acks: Record<string, Acknowledgement> = {};
-      alertRows.forEach((r) => { const a = acknowledgementFromDataverse(r, nameOf); if (a && !acks[a.alertId]) acks[a.alertId] = a.ack; });
+      const alertLog: Alert[] = [];
+      alertRows = new Map();
+      alertRowsRead.forEach((r) => {
+        const a = alertFromDataverse(r), k = acknowledgementFromDataverse(r, nameOf);
+        if (k && !acks[k.alertId]) { acks[k.alertId] = k.ack; alertRows.set(k.alertId, String(r.ilc_alertid)); }
+        if (!a || alertLog.some((x) => x.id === a.id)) return;
+        alertLog.push(a);
+        if (!alertRows.has(a.id)) alertRows.set(a.id, String(r.ilc_alertid));
+      });
       actionRows = new Map();
       const actions: Action[] = [];
       actionRowsRead.forEach((r) => {
@@ -71,13 +81,25 @@ export function createDataverseOperationsRepository(
         actionRows.set(read.action.id, read.rowId);
         actions.push({ ...read.action, history: actionHistory(read.action, nameOf(String(r._createdby_value || "")), stampOf(r.createdon).at, activity) });
       });
-      return { ...ops, acks, actions, activity };
+      return { ...ops, alertLog, acks, actions, activity };
     },
 
-    async acknowledge(alertId, ack, alert) {
-      const day = alert?.day ?? ack.day;
-      const fields = acknowledgementToDataverse({ id: alertId, type: alert?.type || "warning", trigger: alert?.trigger || "" }, iso(day), new Date().toISOString(), await me());
-      await Ilc_alertsService.create(fields as never).then(check("The acknowledgement could not be saved"));
+    async acknowledge(alertId, _ack, alert) {
+      const fields = acknowledgementToDataverse(new Date().toISOString(), await me()), rowId = alertRows.get(alertId);
+      if (rowId) { await Ilc_alertsService.update(rowId, fields as never).then(check("The acknowledgement could not be saved")); return; }
+      if (!alert) throw new Error(`Alert ${alertId} is not in the Alert table.`);
+      const made = (await Ilc_alertsService.create({ ...alertToDataverse(alert, iso(alert.day)), ...fields } as never)) as Result<{ ilc_alertid?: string }>;
+      check("The acknowledgement could not be saved")(made);
+      if (made.data?.ilc_alertid) alertRows.set(alertId, made.data.ilc_alertid);
+    },
+
+    async recordAlerts(alerts) {
+      for (const a of alerts) {
+        if (alertRows.has(a.id)) continue;
+        const made = (await Ilc_alertsService.create(alertToDataverse(a, iso(a.day)) as never)) as Result<{ ilc_alertid?: string }>;
+        check(`Alert ${a.id} could not be saved`)(made);
+        if (made.data?.ilc_alertid) alertRows.set(a.id, made.data.ilc_alertid);
+      }
     },
 
     async upsertAction(a) {

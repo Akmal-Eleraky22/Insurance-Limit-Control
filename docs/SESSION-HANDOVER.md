@@ -207,7 +207,9 @@ None of these have been made. Do not change the Dataverse schema until the produ
 
 - **In Power Apps** the app opens on the real data set only ("SQL snapshots"). There is no data-set picker.
 - **Outside Power Apps** (`npm run dev`) it shows only "Open Insurance Limit Control in Power Apps".
-  - The test data sets (demo, teaching, V7, the snapshot test copy and "empty") only appear with `?fixtures` in the URL (`src/config/fixtures.ts`). The e2e test uses that.
+  - The test data sets (demo, teaching, V7, the snapshot test copy and "empty") only appear on the development server with `?fixtures` in the URL (`src/config/fixtures.ts`). The e2e test uses that.
+  - **The published build contains no test data.** Every use is behind `import.meta.env.DEV`, and `vite.config.ts` marks `src/data/mock` as side-effect free, so the build leaves it out. After a build, `grep -c Tawuniya dist/index.html` gives 0.
+  - The real data set starts from `src/data/session/sessionRepositories.ts` (empty, defaults only), not from the mock layer.
 - **Read and saved in Dataverse** (real data set, in the host):
 
   | App | Dataverse table | Code |
@@ -219,7 +221,7 @@ None of these have been made. Do not change the Dataverse schema until the produ
   | Settings › Alert subscriptions | Alert Subscription + Subscription Recipient (→ User) | `setupDataverse.ts` |
   | People to pick | enabled interactive Users; role from the 3 ILC security roles held directly | `peopleDataverse.ts` |
   | Actions | Action (needs the limit rule and the action type) | `operationsDataverse.ts` |
-  | Acknowledge | Alert (one row per acknowledged alert) | `operationsDataverse.ts` |
+  | Alerts screen | Alert: the app writes each alert it detects on the SQL data (once), and the screen lists only the Alert rows. Acknowledge fills that row's Acknowledged by / on | `operationsDataverse.ts`, `AppStore.tsx` |
   | Activity log | Change Log (one row per entry) | `operationsDataverse.ts` |
 
   The column mapping and its compromises are in `setupMapping.ts` and `opsMapping.ts`. The calculation checks test every mapping both ways.
@@ -228,6 +230,8 @@ None of these have been made. Do not change the Dataverse schema until the produ
   - Send when is a single choice: "Warning" means Warning and Over limit.
   - "Daily summary" is one type: the send time tells start of day (before 12:00) from end of day.
   - Action has no columns for the alert id, business unit, campaign segment, service or free-text "Assigned to", so these go into the action name: `AC-001 | type | alert=… | bu=… | segment=… | service=… | assigned=…`.
+  - Alert has no columns for the rule, account, business unit, group, subscription, scope or utilization, so these go into the alert name: `AL-… | rule=… | account=… | bu=… | group=… | sub=… | spec=… | util=… | proj=…`.
+  - Alerts are written by the app when someone opens it, which is a stopgap. A scheduled flow that writes them daily would do this without anyone opening the app.
 - **Rows the app does not show:**
   - placeholder rows ("Action 1–5", "Change 1–5");
   - Change Log rows whose event is not an app event;

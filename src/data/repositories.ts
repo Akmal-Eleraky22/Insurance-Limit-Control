@@ -84,7 +84,9 @@ export interface ChargeSnapshotRepository {
 export interface OperationsRepository {
   load(): Promise<Operations>;
   /** alert: the alert itself, so the real data set can store its date, severity and trigger. */
-  acknowledge(alertId: string, ack: Acknowledgement, alert?: Pick<Alert, "id" | "type" | "trigger" | "day">): Promise<void>;
+  acknowledge(alertId: string, ack: Acknowledgement, alert?: Alert): Promise<void>;
+  /** Real data set: write alerts detected on the SQL data to the Alert table (only those not there yet). */
+  recordAlerts?(alerts: Alert[]): Promise<void>;
   upsertAction(action: Action): Promise<void>;
   /** Activity log rows written by people (Setup changes, acknowledgements, actions). Read only once written. */
   appendActivity(entries: ActivityEntry[]): Promise<void>;

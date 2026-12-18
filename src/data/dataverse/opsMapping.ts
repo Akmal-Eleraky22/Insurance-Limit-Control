@@ -20,8 +20,11 @@
  *   (Either = none), status ← ilc_status, due ← ilc_duedate, scope ← specialty / doctor / diagnosis,
  *   before ← ilc_averagebefore, note ← ilc_outcome, createdDay ← createdon. History comes from the Activity log.
  *
- * Alert (ilc_alert): one row per acknowledged alert. ilc_alertname = the app's alert id (AL-…), ilc_alertdate,
- *   ilc_severity, ilc_triggertext, ilc_ackon, ilc_AckBy → User.
+ * Alert (ilc_alert): one row per alert the app detects on the SQL data; the Alerts screen lists these rows.
+ *   ilc_alertname "AL-… | rule=… | account=… | bu=… | group=… | sub=… | spec=… | doc=… | dx=… | svc=… | util=… | proj=…"
+ *   (the alert id first, then what has no column), ilc_alertdate = the day, ilc_severity = the type,
+ *   ilc_triggertext = what happened, ilc_ackon + ilc_AckBy → User when someone acknowledges it.
+ *   Rows not written by the app (no "AL-" id) are skipped.
  *
  * Change Log (ilc_changelog): one row per Activity log entry. ilc_changelogname "<event> · <record>",
  *   ilc_eventtype = the event, ilc_tablename, ilc_recordid, ilc_fieldname, ilc_oldvalue, ilc_newvalue, ilc_note,
@@ -192,20 +195,52 @@ export function ruleForAction(rules: LimitRule[], a: Pick<Action, "accountId" | 
   return valid.find((r) => r.buId === a.buId) || valid[0] || fits[0] || null;
 }
 
-/* ---------------- Acknowledgements (Alert) ---------------- */
+/* ---------------- Alerts and acknowledgements (Alert) ---------------- */
 const SEVERITY: Record<Alert["type"], number> = { warning: 100000000, overLimit: 100000001, expectedWarning: 100000002, expectedOverLimit: 100000003 };
-export const ALERT_COLUMNS = ["ilc_alertid", "ilc_alertname", "ilc_ackon", "_ilc_ackby_value", "ilc_alertdate"];
+const TYPE_OF: Record<number, Alert["type"]> = { 100000000: "warning", 100000001: "overLimit", 100000002: "expectedWarning", 100000003: "expectedOverLimit" };
+export const ALERT_COLUMNS = ["ilc_alertid", "ilc_alertname", "ilc_alertdate", "ilc_severity", "ilc_triggertext", "ilc_ackon", "_ilc_ackby_value"];
+const GROUPS: LimitGroup[] = ["OPD_ER", "INP", "ICU"];
+const SCOPE_KEYS = ["spec", "doc", "dx", "svc"] as const;
+const num = (v: number | null) => (v == null || !isFinite(v) ? "" : String(v));
 
-export function acknowledgementToDataverse(alert: Pick<Alert, "id" | "type" | "trigger">, alertDay: string, ackOn: string, userId: string | null) {
+/** The Alert name: the alert id, then the parts that have no column. */
+export function alertName(a: Alert): string {
+  const parts = [a.id, `rule=${safe(a.ruleId)}`, `account=${safe(a.accountId)}`, `bu=${safe(a.buId)}`, `group=${a.group}`];
+  if (a.subscriptionId) parts.push(`sub=${safe(a.subscriptionId)}`);
+  SCOPE_KEYS.forEach((k) => { if (a.scope?.[k]) parts.push(`${k}=${safe(a.scope[k]!)}`); });
+  parts.push(`util=${num(a.util)}`, `proj=${num(a.projUtil)}`);
+  return clip(parts.join(" | "), 850);
+}
+/** The alert id of an Alert row ("" when the row was not written by the app). */
+export const alertIdOf = (name: unknown) => { const id = text(name).split(" | ")[0].trim(); return id.startsWith("AL-") ? id : ""; };
+const dayOfDate = (v: unknown) => { const d = dateOnly(v); if (!d) return dayOfMonth(v); const [y, m, dd] = d.split("-").map(Number); return y === MONTH.year && m - 1 === MONTH.monthIndex ? dd : dayOfMonth(v); };
+
+export function alertToDataverse(a: Alert, alertDay: string) {
+  return { ilc_alertname: alertName(a), ilc_alertdate: alertDay, ilc_severity: SEVERITY[a.type], ilc_triggertext: clip(a.trigger || "", 4000) };
+}
+/** null for rows not written by the app, or without the rule and group. */
+export function alertFromDataverse(r: Record<string, unknown>): Alert | null {
+  const parts = text(r.ilc_alertname).split(" | "), id = alertIdOf(parts[0]);
+  if (!id) return null;
+  const x: Record<string, string> = {};
+  parts.slice(1).forEach((p) => { const i = p.indexOf("="); if (i > 0) x[p.slice(0, i)] = p.slice(i + 1); });
+  const type = TYPE_OF[choice(r.ilc_severity)], group = x.group as LimitGroup;
+  if (!type || !x.rule || !GROUPS.includes(group)) return null;
+  const scope: Scope = {};
+  SCOPE_KEYS.forEach((k) => { if (x[k]) scope[k] = x[k]; });
+  const val = (s: string | undefined) => (s ? Number(s) : null);
   return {
-    ilc_alertname: clip(alert.id, 850), ilc_alertdate: alertDay, ilc_severity: SEVERITY[alert.type], ilc_triggertext: clip(alert.trigger || "", 4000),
-    ilc_ackon: ackOn, ...(userId ? { "ilc_AckBy@odata.bind": `/systemusers(${userId})` } : {}),
+    id, type, ruleId: x.rule, accountId: x.account || "", buId: x.bu || "", group, day: dayOfDate(r.ilc_alertdate), trigger: text(r.ilc_triggertext),
+    util: val(x.util), projUtil: val(x.proj), ...(x.sub ? { subscriptionId: x.sub, scope } : {}),
   };
 }
-/** null for rows that are not acknowledgements written by the app. */
+
+/** Acknowledging: the "by" and "on" written to the alert's row. */
+export const acknowledgementToDataverse = (ackOn: string, userId: string | null) => ({ ilc_ackon: ackOn, ...(userId ? { "ilc_AckBy@odata.bind": `/systemusers(${userId})` } : {}) });
+/** null for rows that are not acknowledged alerts written by the app. */
 export function acknowledgementFromDataverse(r: Record<string, unknown>, nameOf: (userId: string) => string): { alertId: string; ack: Acknowledgement } | null {
-  const id = text(r.ilc_alertname).trim();
-  if (!id.startsWith("AL-") || !r.ilc_ackon) return null;
+  const id = alertIdOf(r.ilc_alertname);
+  if (!id || !r.ilc_ackon) return null;
   return { alertId: id, ack: { by: nameOf(text(r._ilc_ackby_value)), at: stampOf(r.ilc_ackon).at, day: dayOfMonth(r.ilc_ackon) } };
 }
 

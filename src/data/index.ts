@@ -6,12 +6,16 @@
  *   setup          Account (with a Dotcare account code), Limit Rule, Department group, Action Type (Dataverse),
  *                  Alert Subscription + Subscription Recipient (Dataverse), read and saved by Settings; the rest starts
  *                  empty (no sample data) — see setupDataverse.ts
- *   operations     Action, Alert (acknowledgements), Change Log (Activity log) — see operationsDataverse.ts
+ *   alerts         Alert: every alert the app detects on the SQL data is written there, and the Alerts screen lists
+ *                  the Alert rows (acknowledgement = the row's Acknowledged by / on)
+ *   operations     Action, Change Log (Activity log) — see operationsDataverse.ts
+ *   the rest       session only, starting EMPTY (src/data/session/sessionRepositories.ts)
  *   business units Business Unit (Dataverse); people: the enabled Dataverse users (peopleDataverse.ts)
  *   user           the signed-in user (name from the host; role from the Dataverse security roles when
  *                  ENFORCE_DATAVERSE_ROLES is on, otherwise Admin with Test tools for development)
  *
- * TEST DATA (demo, teaching, V7, snapshot test copy): only outside the host with ?fixtures (src/config/fixtures.ts).
+ * TEST DATA (demo, teaching, V7, snapshot test copy): only on the development server, outside the host, with ?fixtures
+ * (src/config/fixtures.ts). Every use is behind import.meta.env.DEV, so the published build does not contain it.
  */
 import { DATA_SOURCES } from "../config/dataSources";
 import { fixturesMode } from "../config/fixtures";
@@ -27,18 +31,20 @@ import type { Person, Setup } from "../domain/types";
 import { DataverseUserRepository, hostUserName } from "./dataverse/userDataverse";
 import { NotConnectedError } from "./dataverse/notConnected";
 import { createMockRepositories } from "./mock/mockRepositories";
-import { isSnapshotScenario, SCENARIOS, type ScenarioDef } from "./mock/scenarios";
+import { SCENARIOS as TEST_SCENARIOS } from "./mock/scenarios";
+import { isSnapshotScenario, REAL_SCENARIO, type ScenarioDef } from "./scenarios";
+import { createSessionRepositories } from "./session/sessionRepositories";
 
 export { fixturesMode } from "../config/fixtures";
 
 /** True when the "SQL snapshots" data set reads the real Dataverse tables. */
 export const liveSnapshots = () => DATA_SOURCES.chargeSnapshots === "dataverse" && inPowerAppsHost();
 
-/** The data set the app opens on: the real SQL snapshots; with ?fixtures (tests) the demo month. */
-export const defaultScenario = (): ScenarioDef => SCENARIOS.find((s) => s.id === (fixturesMode() ? "demo" : "snap")) || SCENARIOS[0];
+/** The data set the app opens on: the real one; on the development server with ?fixtures (tests) the demo month. */
+export const defaultScenario = (): ScenarioDef => (import.meta.env.DEV && fixturesMode() ? TEST_SCENARIOS.find((s) => s.id === "demo") || TEST_SCENARIOS[0] : REAL_SCENARIO);
 
-/** The data sets that may be chosen: only the real one, except in test mode. */
-export const availableScenarios = (): ScenarioDef[] => (fixturesMode() ? SCENARIOS : SCENARIOS.filter((s) => s.id === "snap"));
+/** The data sets that may be chosen: only the real one, except in test mode on the development server. */
+export const availableScenarios = (): ScenarioDef[] => (import.meta.env.DEV && fixturesMode() ? TEST_SCENARIOS : [REAL_SCENARIO]);
 
 /** True when Settings reads and saves the Dataverse setup tables (the real data set, in the host). */
 export const liveSetup = (scenarioId: string) => DATA_SOURCES.setup === "dataverse" && scenarioId === "snap" && inPowerAppsHost();
@@ -64,24 +70,26 @@ let peopleP: Promise<Person[]> | null = null;
 const dataversePeople = () => (peopleP ||= listDataversePeople().then((r) => { if (r.note) console.warn(r.note); return r.people; }).catch((e) => { peopleP = null; throw e; }));
 
 export function createRepositories(scenario: ScenarioDef): Repositories {
-  const live = liveSetup(scenario.id);
-  const mock = createMockRepositories(scenario, { emptySetup: live });
-  if (live) {
-    const setupRepo = createDataverseSetupRepository(mock.setup, dataversePeople);
+  if (liveSetup(scenario.id)) {
+    const base = createSessionRepositories();
+    const setupRepo = createDataverseSetupRepository(base.setup, dataversePeople);
     // Operations use the setup that was read last (rules and action types), so it is not read twice.
     let lastSetup: Promise<Setup> | null = null;
     const setup = { ...setupRepo, load: () => (lastSetup = setupRepo.load()) };
     return {
-      ...mock,
+      ...base,
       reference: new DataverseReferenceRepository(dataversePeople),
       setup,
       operations: DATA_SOURCES.operations === "dataverse"
-        ? createDataverseOperationsRepository(mock.operations, { setup: () => lastSetup || setup.load(), people: dataversePeople })
-        : mock.operations,
-      snapshots: liveSnapshots() ? new DataverseChargeSnapshotRepository() : mock.snapshots,
+        ? createDataverseOperationsRepository(base.operations, { setup: () => lastSetup || setup.load(), people: dataversePeople })
+        : base.operations,
+      snapshots: liveSnapshots() ? new DataverseChargeSnapshotRepository() : base.snapshots,
       user: rolesEnforced() ? dataverseUser : hostDevUser,
     };
   }
+  // Published build outside the host: nothing to show (App shows how to open the app in Power Apps).
+  if (!import.meta.env.DEV) return createSessionRepositories();
+  const mock = createMockRepositories(scenario);
   const pending = (name: string) => {
     throw new NotConnectedError(name, "Its table is still being created. Keep it on \"mock\" in src/config/dataSources.ts.");
   };
@@ -99,5 +107,4 @@ export function createRepositories(scenario: ScenarioDef): Repositories {
 }
 
 export type { Repositories } from "./repositories";
-export { SCENARIOS } from "./mock/scenarios";
-export type { ScenarioDef } from "./mock/scenarios";
+export type { ScenarioDef } from "./scenarios";

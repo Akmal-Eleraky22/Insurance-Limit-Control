@@ -454,6 +454,8 @@ export interface Notification {
 }
 
 export interface Operations {
+  /** Real data set: the alerts read from the Dataverse Alert table (what the Alerts screen lists). */
+  alertLog?: Alert[];
   acks: Record<string, Acknowledgement>;
   actions: Action[];
   /** Activity log rows written by users (Setup changes, acknowledgements, actions). System rows are derived. */

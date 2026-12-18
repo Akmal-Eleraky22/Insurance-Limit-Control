@@ -70,6 +70,12 @@ function AlertsTab({ all, toggle, mine, list }: { all: boolean; toggle: React.Re
   return (
     <div>
       <p className="note" style={{ marginBottom: 10 }}>One alert is raised each time a status gets worse. Warning and Over limit describe the month to date. Expected warning and Expected over limit are forecasts of month-end: nothing has happened yet. Every alert stays open until someone acknowledges it. Who receives which alert is set in Alert subscriptions.</p>
+      {c.alertsFromTable && (
+        <p className="note" data-alerts-source style={{ marginBottom: 10 }}>
+          Alerts are read from the Dataverse Alert table. The app checks the SQL data and adds each new alert to that table.
+          {c.alertWriteError && <span className="t-red"> {c.alertWriteError}</span>}
+        </p>
+      )}
       {c.source === "snapshot" && (c.levelAlerts.loading || c.levelAlerts.errors.length > 0 || c.levelAlerts.diagnosis > 0) && (
         <div className="note" data-level-alerts style={{ marginBottom: 10 }}>
           {c.levelAlerts.loading && <p>Reading the details watched by specialty, doctor and service subscriptions…</p>}

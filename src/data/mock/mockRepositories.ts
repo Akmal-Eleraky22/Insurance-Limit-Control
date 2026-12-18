@@ -9,6 +9,7 @@ import { rnd } from "../../domain/random";
 import type { ChargeSnapshotRepository, DotcareFeedRepository, OperationsRepository, PlanningRepository, ReferenceDataRepository, Repositories, SetupCollection, SetupRepository, UserRepository } from "../repositories";
 import { generateDemoFeed } from "./generator";
 import { isSnapshotScenario, type ScenarioDef } from "./scenarios";
+import { realStartSetup } from "../session/sessionRepositories";
 import { baseSetup, MOCK_BUSINESS_UNITS, MOCK_PEOPLE, mkRule } from "./seedSetup";
 import { teachingInpIcu, teachingOpdEr } from "./teaching";
 import { createTestSnapshots, noSnapshots } from "./testSnapshots";
@@ -67,7 +68,7 @@ export function snapshotSetup(): Setup {
  * only the app defaults (thresholds for new rules, System settings). Everything else comes from Dataverse or Settings.
  */
 export function emptySetup(): Setup {
-  return { ...baseSetup(), accounts: [], buMappings: [], departmentMappings: [], careUnits: [], rules: [], subscriptions: [], actionTypes: [], duplicateAttempts: [] };
+  return realStartSetup();
 }
 /** The snapshot data set has no patient-level feed: its figures come from the snapshots. */
 const NO_FEED: DotcareFeed = { visits: [], lines: [], nights: [], appointments: [], coverageReview: [], maxDay: DIM, backfill: null };

@@ -74,7 +74,7 @@ export const DATAVERSE_TABLES: Record<string, TableRef> = {
   dotcareCodeMapping: { purpose: "Dotcare code for BUs and care units, with the record each maps to (department codes: see departmentGroup)", logicalName: null, features: ["Mapping", "Daily unmapped check"], status: "being-created" },
   careUnit: { purpose: "Care unit (clinic, ER, ward, ICU) with its Dotcare unit code and department", logicalName: null, features: ["INP/ICU attribution"], status: "being-created" },
   dailyStatus: { purpose: "Result per limit rule per day", logicalName: "ilc_dailystatus", features: ["10", "11", "12"], status: "generated" },
-  alert: { purpose: "Alert created when a status gets worse; AcknowledgedBy / AcknowledgedOn (open until acknowledged, no Needs acknowledgement field)", logicalName: "ilc_alert", features: ["30", "B8"], status: "connected" },
+  alert: { purpose: "Alert created when a status gets worse (written by the app; the Alerts screen lists these rows); AcknowledgedBy / AcknowledgedOn (open until acknowledged)", logicalName: "ilc_alert", features: ["30", "B8"], status: "connected" },
   action: { purpose: "Task for a team with due date, progress and average before and after", logicalName: "ilc_action", features: ["31", "32"], status: "connected" },
   rescheduleItem: { purpose: "Coordinator decision on one appointment with the clinical reason (Phase 3; no longer in the solution on 18 Dec)", logicalName: null, features: ["33"], status: "being-created" },
   unmappedCode: { purpose: "Daily list of incoming Dotcare codes not found in Setup", logicalName: null, features: ["Daily unmapped check"], status: "being-created" },

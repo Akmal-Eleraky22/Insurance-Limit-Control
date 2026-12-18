@@ -16,5 +16,8 @@ export default defineConfig({
     cssCodeSplit: false,
     chunkSizeWarningLimit: 2000,
     modulePreload: { polyfill: false },
+    // Test data (src/data/mock) is only used by the development server: it has no side effects, so the published
+    // build leaves it out completely.
+    rollupOptions: { treeshake: { moduleSideEffects: (id) => !id.replace(/\\/g, "/").includes("/src/data/mock/") } },
   },
 });

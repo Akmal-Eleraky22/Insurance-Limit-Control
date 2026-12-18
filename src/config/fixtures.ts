@@ -8,6 +8,8 @@
 import { inPowerAppsHost } from "./host";
 
 export function fixturesMode(): boolean {
+  // The published build has no test data at all: only the development server can show it.
+  if (!import.meta.env.DEV) return false;
   if (inPowerAppsHost() || typeof location === "undefined") return false;
   return new URLSearchParams(location.search).has("fixtures");
 }

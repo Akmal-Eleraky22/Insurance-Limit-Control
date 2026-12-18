@@ -32,7 +32,7 @@ import { toNumber } from "../src/domain/engine/snapshots";
 import { Ilc_actiontypesilc_ownerteam } from "../src/generated/models/Ilc_actiontypesModel";
 import { TEAMS } from "../src/domain/constants";
 import { baseSetup as seedSetupForTypes } from "../src/data/mock/seedSetup";
-import { acknowledgementFromDataverse, acknowledgementToDataverse, actionFromDataverse, actionToDataverse, activityFromDataverse, activityToDataverse, parseActionName, ruleForAction, subscriptionFromDataverse, subscriptionToDataverse } from "../src/data/dataverse/opsMapping";
+import { alertFromDataverse, alertIdOf, alertToDataverse, acknowledgementFromDataverse, acknowledgementToDataverse, actionFromDataverse, actionToDataverse, activityFromDataverse, activityToDataverse, parseActionName, ruleForAction, subscriptionFromDataverse, subscriptionToDataverse } from "../src/data/dataverse/opsMapping";
 import { accountFromDataverse, accountToDataverse, choiceOfGroup, departmentFromDataverse, departmentToDataverse, groupFromChoice, limitRuleFromDataverse, limitRuleToDataverse } from "../src/data/dataverse/setupMapping";
 import { DIM, iso } from "../src/domain/calendar";
 
@@ -372,10 +372,19 @@ check("ICU average example: 1,020,000 ÷ 150 nights = 6,800", near(calculateIcuA
       check("Action: reads back the same (alert, business unit, service and assigned kept in the name)", !!ar && JSON.stringify(ar.action) === JSON.stringify({ ...act, assigned: "Dr. A / B" }), JSON.stringify(ar?.action));
       check("Action: placeholder rows (no AC- number) are not read", parseActionName("Action 1") === null && actionFromDataverse({ ilc_actionname: "Action 1", _ilc_limitruleid_value: RULE }, rules, types as never) === null);
 
-      const ack = acknowledgementToDataverse({ id: "AL-1-W-17", type: "overLimit", trigger: "Over" }, "2026-12-17", "2026-12-18T08:00:00Z", U1);
-      check("Acknowledgement: an Alert row with severity, date and who", ack.ilc_alertname === "AL-1-W-17" && ack.ilc_severity === 100000001 && ack.ilc_alertdate === "2026-12-17" && ack["ilc_AckBy@odata.bind"] === `/systemusers(${U1})`);
-      const ackBack = acknowledgementFromDataverse({ ...ack, _ilc_ackby_value: U1 }, (id) => (id === U1 ? "Mona" : "?"));
-      check("Acknowledgement: read back by alert id with the person's name", ackBack?.alertId === "AL-1-W-17" && ackBack.ack.by === "Mona" && ackBack.ack.day === 18);
+      const alert = { id: "AL-efff4816-13fb-f111-a2cd-00224882d001-O-17", type: "overLimit" as const, ruleId: RULE, accountId: ACC, buId: "bu-source", group: "OPD_ER" as const, day: 17, trigger: "Month to date: Warning → Over limit", util: 1.0234567, projUtil: null };
+      const alw = alertToDataverse(alert, "2026-12-17");
+      check("Alert: written with the alert id first, severity, date and trigger", alw.ilc_alertname.startsWith(alert.id + " | rule=" + RULE) && alw.ilc_severity === 100000001 && alw.ilc_alertdate === "2026-12-17" && alw.ilc_triggertext === alert.trigger);
+      const ab = alertFromDataverse({ ...alw, ilc_alertdate: "2026-12-17T00:00:00Z" });
+      check("Alert: reads back the same", JSON.stringify(ab) === JSON.stringify(alert), JSON.stringify(ab));
+      const lvl = { ...alert, id: "AL-AS-1001-X-SOURCE-OE-12", type: "warning" as const, day: 12, subscriptionId: "AS-1001", scope: { spec: "Orthopedics", doc: "d:42" }, util: null };
+      const lb = alertFromDataverse(alertToDataverse(lvl, "2026-12-12"));
+      check("Alert: a level alert keeps its subscription and scope", JSON.stringify(lb) === JSON.stringify(lvl), JSON.stringify(lb));
+      check("Alert: placeholder rows are not read", alertFromDataverse({ ilc_alertname: "Alert 1", ilc_severity: 100000000 }) === null && alertIdOf("Alert 1") === "");
+      const ack = acknowledgementToDataverse("2026-12-18T08:00:00Z", U1);
+      check("Acknowledgement: fills who and when on the alert's row", ack.ilc_ackon === "2026-12-18T08:00:00Z" && ack["ilc_AckBy@odata.bind"] === `/systemusers(${U1})`);
+      const ackBack = acknowledgementFromDataverse({ ...alw, ...ack, _ilc_ackby_value: U1 }, (id) => (id === U1 ? "Mona" : "?"));
+      check("Acknowledgement: read back by alert id with the person's name", ackBack?.alertId === alert.id && ackBack.ack.by === "Mona" && ackBack.ack.day === 18);
       check("Acknowledgement: rows that are not app alerts are skipped", acknowledgementFromDataverse({ ilc_alertname: "Alert 1", ilc_ackon: "2026-12-17T08:00:00Z" }, () => "") === null);
 
       const entry = { at: "18 Dec 20:44", day: 18, time: "20:44", user: "Mona", event: "Rule changed" as const, recordType: "Limit rule", record: "LR-01", field: "Limit", old: "15", new: "1500", note: "" };

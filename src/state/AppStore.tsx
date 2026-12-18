@@ -6,7 +6,7 @@
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { availableScenarios, createRepositories, defaultScenario, fixturesMode, liveSetup, type Repositories, type ScenarioDef } from "../data";
-import { isSnapshotScenario } from "../data/mock/scenarios";
+import { isSnapshotScenario } from "../data/scenarios";
 import type { SetupCollection, SetupSingleton } from "../data/repositories";
 import { DIM, iso, isoToDay } from "../domain/calendar";
 import { GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, registerValueNames, TEAM_AUDIENCE, valName, CC_TEAM } from "../domain/constants";
@@ -92,6 +92,9 @@ function useAppState() {
   const sliceCache = useRef(new Map<string, SnapshotDetailRow[]>());
   const [slices, setSlices] = useState<Record<string, SnapshotDetailRow[]>>({});
   const [sliceState, setSliceState] = useState<{ loading: boolean; errors: string[] }>({ loading: false, errors: [] });
+  /** Real data set: alerts already sent to the Alert table this session, and the last error writing them. */
+  const alertsSent = useRef(new Set<string>());
+  const [alertWriteError, setAlertWriteError] = useState<string | null>(null);
 
   /* ---------- Loading ---------- */
   const load = useCallback(async (sc: ScenarioDef) => {
@@ -263,13 +266,35 @@ function useAppState() {
   }, [slices, sliceSubs, mappingSig]);
 
   /* ---------- Alerts, notifications, summaries, mapping check ---------- */
-  const alerts: Alert[] = useMemo(() => {
+  /** Alerts the engine detects up to a day: limit alerts, and level alerts of specialty / doctor / service subscriptions. */
+  const detect = (day: number): Alert[] => {
     if (!data) return [];
     const level = snapModel
-      ? snapshotLevelAlerts(data.setup, data.setup.subscriptions, sliceLines, snapModel.info.dates, asof, valName)
-      : subscriptionAlerts(data.setup, data.bus, indexOf, asof, valName);
-    return sortAlerts(operationalAlerts(data.setup, data.bus, indexOf, asof).concat(level));
-  }, [data?.setup, data?.bus, indexOf, asof, snapModel, sliceLines]);
+      ? snapshotLevelAlerts(data.setup, data.setup.subscriptions, sliceLines, snapModel.info.dates, day, valName)
+      : subscriptionAlerts(data.setup, data.bus, indexOf, day, valName);
+    return sortAlerts(operationalAlerts(data.setup, data.bus, indexOf, day).concat(level));
+  };
+  /**
+   * REAL DATA: the Alerts screen lists the rows of the Dataverse Alert table (nothing else). Every alert the engine
+   * detects on the SQL data up to the newest snapshot is written there first, once (recordAlerts); then the table is
+   * read again. Test data sets (development only) show the detected alerts directly.
+   */
+  const alertsFromTable = !!data && liveSetup(scenario.id) && !!data.repos.operations.recordAlerts;
+  const detected: Alert[] = useMemo(() => detect(alertsFromTable ? maxDay : asof), [data?.setup, data?.bus, indexOf, asof, maxDay, snapModel, sliceLines, alertsFromTable]);
+  const alerts: Alert[] = useMemo(
+    () => (alertsFromTable ? sortAlerts((data?.ops.alertLog || []).filter((a) => a.day <= asof)) : detected),
+    [alertsFromTable, data?.ops.alertLog, detected, asof],
+  );
+  useEffect(() => {
+    if (!alertsFromTable || !data || sliceState.loading) return;
+    const inTable = new Set((data.ops.alertLog || []).map((a) => a.id));
+    const fresh = detected.filter((a) => !inTable.has(a.id) && !alertsSent.current.has(a.id));
+    if (!fresh.length) return;
+    fresh.forEach((a) => alertsSent.current.add(a.id));
+    data.repos.operations.recordAlerts!(fresh)
+      .then(() => { setAlertWriteError(null); return reloadOps(data); })
+      .catch((e) => setAlertWriteError("New alerts could not be saved to the Alert table: " + (e instanceof Error ? e.message : String(e))));
+  }, [alertsFromTable, detected, data?.ops.alertLog, sliceState.loading]);
   /** Every alert is open until someone acknowledges it (no "needs acknowledgement" setting). */
   const isOpen = (a: Alert) => !data?.ops.acks[a.id];
   /** Alerts within the user's scope (an OPD Coordinator sees their own BU). */
@@ -665,6 +690,7 @@ function useAppState() {
     /** Test data may be shown (outside the host with ?fixtures only). */
     fixtures: fixturesMode(),
     /** SQL snapshots: specialty / doctor / service subscriptions being read, read errors, and subscriptions with a diagnosis (no source). */
+    alertsFromTable, alertWriteError,
     levelAlerts: { loading: sliceState.loading, errors: sliceState.errors, diagnosis: snapMode ? diagnosisSubscriptions(data?.setup.subscriptions || []).length : 0 },
     snap: snapModel?.info || null, snapKind: data?.snap?.kind || null,
     /** Snapshot details of the selected rule for the as-of day (`all`: every account and group). */
