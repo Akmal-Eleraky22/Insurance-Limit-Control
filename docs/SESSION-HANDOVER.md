@@ -1,96 +1,225 @@
-# Session handover: Insurance Limit Control (17 Dec 2026)
+# Session handover: Insurance Limit Control (updated 18 Dec 2026)
 
-Paste this file (or point a new session at it) to continue the work. Read `README.md`, `docs/IMPLEMENTATION-AUDIT.md` and `docs/DATAVERSE-READINESS.md` next.
+Paste this file into a new session, or point the session at it, to continue the work. Then read `README.md`, `docs/DATAVERSE-READINESS.md` and `docs/IMPLEMENTATION-AUDIT.md`.
 
 ## What this is
 
-Power Apps **Code App** (React + Vite + TypeScript) for the Power Platform solution **Insurance Limit Control**.
-Environment `9ce6fb09-5b63-e9f4-9185-b707b4b3425e`, instance `https://org319b4ea9.crm4.dynamics.com/` (all values in `src/config/environment.ts`).
-Path: **Code App → Dataverse integration → web resource later**. Do not convert to a web resource yet.
-Runs on **mock data behind repository interfaces** (`src/data/repositories.ts`); Dataverse replaces the mock table by table (`src/config/dataSources.ts`). Existing tables: Business Unit `businessunit`, Departments `cr603_chklist_departments`. Do not invent logical names for tables still being created.
+A Power Apps **Code App** (React 18, Vite 5, TypeScript strict, single-file build) for the Power Platform solution **Insurance Limit Control**.
 
-GitHub: https://github.com/MaryamEzat/Insurance-Limit-Control (branch `main`). Commits in this repo use the author "Maryam Ezat" `MaryamEzat@users.noreply.github.com` (set locally for this repository only).
+- **Environment:** "DT New", id `9ce6fb09-5b63-e9f4-9185-b707b4b3425e`, at `https://org319b4ea9.crm4.dynamics.com/`. All values are in `src/config/environment.ts`.
+- **Path:** Code App first, then Dataverse integration, then a web resource later. Do not convert it to a web resource yet.
+- **Data:** the app reads data through repository interfaces (`src/data/repositories.ts`). Dataverse replaces the mock data table by table (`src/config/dataSources.ts`, `src/config/dataverseTables.ts`).
+- **Connected to Dataverse:**
+  - Charge Per Unique Patient `ilc_chargeperuniquepatient` (summary)
+  - Charge Per Unique Patient Details `ilc_chargeperuniquepatientdetails`
+  - Business Unit `businessunit`
+  - User `systemuser` and Team `team` (for security roles)
+- **Still mock:** accounts, limit rules, subscriptions and the other setup data.
+- **No invented names:** do not invent logical names for tables that are still being created.
+
+**GitHub:** https://github.com/MaryamEzat/Insurance-Limit-Control, branch `main`.
+
+- Commits use the author "Maryam Ezat" `MaryamEzat@users.noreply.github.com`, set in this repository's git config only.
+- Commit or push only when the product owner asks.
+- `docs/DATAVERSE-SOLUTION-REVIEW.md` contains internal Dataflow ids. It stays on the product owner's machine only (`.gitignore`) and is not on GitHub.
 
 ## Confirmed business rules (override older documents)
 
-- **OPD + ER: one shared limit.** Average = OPD + ER charges this month ÷ unique patients across OPD and ER (a patient in both, or seen many times, counts once).
-- **INP** own limit: INP charges ÷ INP patient-nights. **ICU** own limit: ICU charges ÷ ICU patient-nights. Charges are attributed by the unit code on each charge line (from Dotcare), never by amount.
-- Limits are configuration (Limit rules), never hard-coded. Example values: 1,000 / 5,000 / 6,500 SAR.
-- Four alert types: Warning, Over limit (month to date) and Expected warning, Expected over limit (forecast). Every alert is open until acknowledged.
-- Start-of-day and End-of-day summaries are scheduled messages, not alerts (not counted, ranked or acknowledged).
-- Dotcare codes match exactly, are unique across Setup, are never generated; a daily check lists unmapped incoming codes.
-- No Contact Center patient-account lookup in Phase 1. Messages never carry patient details. Doctor-level data only for the Insurance team and OPD Coordinators.
+- **OPD + ER share one limit.** Average = OPD + ER charges this month ÷ unique patients across OPD and ER. A patient seen in both, or seen many times, counts once.
+- **INP and ICU have their own limits:** charges ÷ patient-nights for each unit. A charge belongs to the unit code on its line (from Dotcare), never to a unit chosen by amount.
+  - A charge without a unit code goes to the unit where the patient spent that night on the same visit.
+  - A charge on the discharge day goes to the last night's unit.
+- **Limits are configuration** (Limit rules), never written into the code. The limit group decides whether a rule counts patients or patient-nights; there is no metric column.
+- **Amounts are SAR** (confirmed 18 Dec).
+- **Four alert types:** Warning and Over limit (month to date); Expected warning and Expected over limit (forecast).
+  - Warning from 95%, Over limit from 100%, with at least 50 patients or nights.
+  - Every alert stays open until someone acknowledges it.
+- **Start-of-day and End-of-day summaries** are scheduled messages, not alerts. They are not counted, ranked or acknowledged.
+- **Dotcare codes** match exactly, are unique across Setup and are never generated. A daily check lists incoming codes that match nothing.
+- **Phase 1 limits:**
+  - No Contact Center patient-account lookup.
+  - Messages never carry patient details.
+  - Doctor-level data is for the Insurance team and OPD Coordinators only.
 
-## Decisions taken with the product owner in this session
+## Decisions taken with the product owner
 
-1. **UI = Talent Acquisition design family** (Urbanist, primary `#126e5c`, glass panels, 232 px side navigation with group rows and indented children, burger hides the panel, horizontal strip ≤ 1100 px, TA dialogs with an 8 px brand top edge). Measured from the real TA build. The old Synapse rail is not used. The Phase 1 build guide's own tokens (Inter, `#2F6A52`) were **not** applied: its Part A4 says "keep the current look".
-2. Applied the **Phase 1 build guide** (*Insurance Limit Control – Phase 1 changes: detailed UI & UX build guide*, Digital Transformation, 17 Dec 2026, saved on SharePoint as `power-app-changes-for-developer.md`): B1–B11 done; **Part C (L1–L9) not built yet**.
-3. **Later-phase screens hidden** (code kept, shown only with Test tools): Patients, Drivers, Portfolio, Month close, Decision flow, Recovery scenarios, Action center, Opportunities, Execution, Learning, Advisor, Integrations, Reschedule list / Contact Center tasks.
-4. **Alert subscriptions model** (guide B4b) replaces the earlier "one shared recipient list for all four types": one list of Instant alert / Start-of-day / End-of-day subscriptions, with scope (account, BU, group, specialty, doctor, diagnosis), Send when (Warning and/or Over limit; expected types follow), people, Teams link, send time, active. Level alerts became subscriptions with a level scope.
-5. **Demo controls** (data set, role, Reset, Run to close, show later phases) live in a **Test tools** menu item shown only on mock data. Role comes from `UserRepository.currentUser()` (Dataverse security role later).
-6. Removed the **Visits** KPI card from the figures strip (Limit status, Drill-down).
+1. **UI follows the Talent Acquisition design family**, measured from the real TA build:
+   - Urbanist font, primary colour `#126e5c`, glass panels;
+   - 232 px side navigation with group rows and indented children; the burger button hides the panel; a horizontal strip at 1100 px and below;
+   - TA dialogs with an 8 px brand-colour top edge.
+
+   The old Synapse rail is not used. The Phase 1 guide's own tokens (Inter, `#2F6A52`) were not applied, because its Part A4 says "keep the current look".
+2. **The Phase 1 build guide is applied** (*Insurance Limit Control – Phase 1 changes: detailed UI & UX build guide*, 17 Dec 2026, on SharePoint as `power-app-changes-for-developer.md`). B1–B11 are done; **Part C (L1–L9) is not built yet**.
+3. **Later-phase screens are hidden.** Their code is kept and shows only with Test tools: Patients, Drivers, Portfolio, Month close, Decision flow, Recovery scenarios, Action center, Opportunities, Execution, Learning, Advisor, Integrations, and Reschedule list / Contact Center tasks.
+4. **Alert subscriptions model** (guide B4b): one list of Instant alert, Start-of-day and End-of-day subscriptions. Each subscription has:
+   - a scope: account, BU, group, specialty, doctor, diagnosis;
+   - Send when: Warning and/or Over limit (the expected types follow);
+   - people, Teams link, send time, Active.
+5. **Test tools menu** (data set, role, Reset, Run to close, show later phases).
+6. **The Visits KPI card is removed** from the figures strip on Limit status and Drill-down.
+7. **SQL snapshots are the data source** (18 Dec): see below.
+8. **Security roles exist but enforcement is off** until go-live, because several developers share the app (18 Dec): see below.
+9. **17 Dec data model applied to the app** (18 Dec). The Dataverse changes it implies wait for the product owner's approval: see the list below.
+10. **Bupa is the only real account** (18 Dec): see below.
+11. **INP and ICU have no data source yet.** On the SQL snapshots they show "No data source yet" (`noSource` in the store) on Overview, Limit status and Drill-down.
 
 ## Where things are
 
 | Area | Files |
 |---|---|
-| Calculations (pure) | `src/domain/engine/` — `readModel.ts` (counting), `limits.ts` (figures, status, forecast), `alerts.ts` (alerts, subscriptions delivery), `summaries.ts`, `mapping.ts`, `drill.ts` |
-| Types, words, roles | `src/domain/types.ts`, `constants.ts` (`STATUS_LABEL` = the one status mapping), `permissions.ts` |
-| State and navigation | `src/state/AppStore.tsx` (history entries, Back, `go`, `deepen`, `useViewState`), `src/navigation.ts` |
-| Shell | `src/ui/shell/Shell.tsx` (top bar, side navigation, filter bar, Test tools) |
+| Calculations (pure) | `src/domain/engine/`: `readModel.ts` (counting), `limits.ts` (figures, status, forecast), `alerts.ts` (alerts, subscription delivery), `summaries.ts`, `mapping.ts` (code mapping, `unitResolver`, unmapped check), `drill.ts`, `snapshots.ts` (SQL snapshots → read model, details cut) |
+| Types, words, roles | `src/domain/types.ts`, `constants.ts` (`STATUS_LABEL` is the one status mapping), `permissions.ts` (what each role sees and does), `securityRoles.ts` (Dataverse role names → app role) |
+| Monitored month | `src/domain/calendar.ts` (fixed to December 2026) |
+| State and navigation | `src/state/AppStore.tsx` (history entries, Back, `go`, `deepen`, `useViewState`, permission guards on actions), `src/navigation.ts` |
+| Shell | `src/ui/shell/Shell.tsx` (top bar, side navigation, filter bar, Test tools); `src/App.tsx` (No access page) |
 | Phase 1 screens | `src/ui/screens/monitor/` (Overview, LimitStatus, DrillDown), `act/Alerts.tsx`, `manage/` (LimitRules, Subscriptions, SystemSettings, ActivityLog, Mapping, SetupForms) |
+| Dataverse access | `src/data/dataverse/`: `chargeSnapshotsDataverse.ts`, `userDataverse.ts` (current user and roles), `referenceDataverse.ts` (business units); generated code in `src/generated/` and `.power/schemas/` |
+| Configuration | `src/config/`: `environment.ts`, `dataSources.ts`, `dataverseTables.ts` (every table and its status), `host.ts` (Power Apps host detection), `security.ts` (role enforcement switch) |
+| Mock data | `src/data/mock/`: demo, T1/T2 teaching, V7 replay, test snapshots (`testSnapshots.ts`); setup and people in `seedSetup.ts`; the SQL snapshots setup in `mockRepositories.ts` |
 | Styles | `src/styles/app.css` |
-| Mock data | `src/data/mock/` (demo, T1/T2 teaching, V7 replay, test snapshots; people directory in `seedSetup.ts`) |
-| SQL snapshots | `src/domain/engine/snapshots.ts` (snapshots → read model, details cut), `src/data/dataverse/chargeSnapshotsDataverse.ts` (Dataverse read), `src/data/mock/testSnapshots.ts` (test copy), `src/config/host.ts` (host detection) |
 
-Limit status bars (`LimitStatus.tsx`, maths in `limits.ts › forecastLimitStatus`): so far = C ÷ N; month end = (C + cf) ÷ (N + nf); next at this pace = cf ÷ nf; next maximum = (L × (N + nf) − C) ÷ nf ("Not possible" when ≤ 0). nf/cf come from the last 7 days (default) or the month-to-date run rate (System settings).
+**Limit status bars** (`LimitStatus.tsx`; the maths are in `limits.ts › forecastLimitStatus`). C is charge and N is patients so far; cf and nf are the forecast charge and patients for the rest of the month; L is the limit.
+
+| Bar | Formula |
+|---|---|
+| So far | C ÷ N |
+| Month end | (C + cf) ÷ (N + nf) |
+| Next at this pace | cf ÷ nf |
+| Next maximum | (L × (N + nf) − C) ÷ nf, shown as "Not possible" when ≤ 0 |
+
+cf and nf come from the last 7 days (the default) or from the month-to-date run rate, chosen in System settings.
+
+## SQL snapshots (connected 18 Dec)
+
+- **Source:** SQL (DWH) feeds two Power Platform Dataflows, which fill the two Dataverse tables above.
+- **Where they are used:** the "SQL snapshots" data set reads them and is the default inside the Power Apps host. Outside the host (npm run dev, e2e) it uses a test copy built from the demo data.
+- **How they are read:** `docs/DATAVERSE-READINESS.md` › SQL snapshots explains the reading and what is exact versus estimated. In short:
+  - The snapshots are cumulative month to date, so DataDates are never added together. The gap between two snapshots is spread across the days in between.
+  - Details are never de-duplicated by value, because the real data has repeated rows. Only an older load of the same DataDate and contractor is dropped (more than 60 minutes older).
+  - Details and summary may differ by rounding: up to half a unit per row is accepted.
+  - The source has no business unit, so figures are for one pseudo BU, "All hospitals" (`bu-source`). Do not invent a BU mapping.
+- **Real rows (read only, 18 Dec):**
+  - 2 summary rows: Bupa · OPD & ER, 16 and 17 Dec. They are identical; this is still open with the DB team.
+  - 2 × 2,971 detail rows; every value maps.
+  - Details total 1,091,978 against a summary of 1,091,943; the difference is rounding.
+- **Real data stays out of the repository.** Checks on it were done in a temporary folder only.
+
+## Security roles (18 Dec)
+
+- **The three roles** were created by the product owner in the admin center (one copy per business unit, matched by name):
+  - `Insurance Limit Control - Admin`: everything.
+  - `Insurance Limit Control - User`: monitoring, acknowledge alerts, actions; no Settings.
+  - `Insurance Limit Control - View Only`: read only; buttons that change data are not shown.
+- **How a role is decided:**
+  - The app reads the signed-in user's roles, given directly or through teams.
+  - Order: Admin > User > View Only.
+  - No role, or a failed check, leads to a safe **No access** page and no data is loaded.
+  - Details: `docs/DATAVERSE-READINESS.md` › Security roles.
+- **Later-phase roles:** the earlier B7 roles (OPD Coordinator, Management, Contact Center) have no Dataverse role. They appear in Test tools only when later-phase screens are on.
+- **Enforcement is off:** `src/config/security.ts` sets `ENFORCE_DATAVERSE_ROLES = false`. While it is off, everyone is Admin with Test tools, and developers switch roles in Test tools. No user held any of the three roles on 18 Dec.
+- **At go-live:**
+  1. Set `ENFORCE_DATAVERSE_ROLES = true`.
+  2. Assign the roles to users or teams.
+  3. Give all three roles Read on User, Team and Security Role, and on the two snapshot tables.
+  4. Give View Only no Create or Write on any Insurance Limit Control table.
+
+## 17 Dec data model (applied to the app 18 Dec)
+
+- **Limit rules have no metric column.** The limit group decides patients or patient-nights.
+- **There is no Department table.** Each source department code maps straight to a limit group (name, code, group, active). Care units name their limit group.
+  - The app no longer reads `cr603_chklst_departments`.
+  - The SQL departments map like this: "OPD & ER" (summary) and "Outpatient" / "ER" (details) go to OPD & ER.
+- **Contact Center flag messages** are removed from Setup.
+- **Charges without a unit code** follow the night-stay rule above (`unitResolver`, `mapping.ts`). If no unit can be found, the charge is listed as unmapped.
+- **Kept as the Phase 1 guide decided, although the model differs:**
+  - Send when shows two checkboxes, with the expected types following.
+  - Every alert needs acknowledgement, not only Over limit.
+
+## Bupa only (18 Dec)
+
+- **Dataverse (data only, no schema change):**
+  - The only lookups to Account in the solution are Limit Rule › Account and Alert Recipient › Account. They were empty.
+  - All 5 Limit Rules and all 5 Alert Recipients now point to the Bupa account. This was done with `pac data import` and checked afterwards by fetch.
+  - The other sample accounts (Contoso Cafe, Cairo1–3 and the standard samples) are still in the Account table, untouched.
+- **Code App:**
+  - The "SQL snapshots" data set has Bupa as its only account, with rules for Bupa only (`SNAPSHOT_ACCOUNT_IDS` in `src/data/mock/mockRepositories.ts`).
+  - Its test copy outside the host keeps Bupa rows only.
+- **Still dummy:** the demo, teaching and V7 data sets still use Tawuniya, MedGulf and GIG. The calculation checks are tuned to those insurers, so removing them means rewriting those checks.
+
+## Dataverse changes waiting for the product owner's approval
+
+None of these have been made. Do not change the Dataverse schema until the product owner approves.
+
+1. **Diagram 1 is out of date.** The seven Dotcare tables (Visit, Charge, Night stay and the rest) will not be built, because the data comes from the two SQL snapshot tables.
+2. **Account.** Create an Insurance Limit Control Account table (name, code, active) with a unique code.
+   - The standard Account table has no insurers.
+   - The code must match the SQL contractor name (for example "Bupa") until SQL sends a code.
+   - Open question: keep or drop the app's Owner team column?
+3. **Limit rule.**
+   - Add a Limit group choice: OPD & ER, INP, ICU.
+   - Remove Metric type.
+   - Make the limit a decimal with 2 places. It is a Money column in EGP now; the currency is SAR.
+   - Store the percentage and minimum columns as whole numbers.
+   - Make Valid from and Valid to date-only.
+   - Make Business unit optional, with empty meaning all, because SQL has no BU.
+4. **Alert subscription.** Create the table, then delete Level alert and Alert recipient. Columns:
+   - Type: instant, start-of-day, end-of-day.
+   - Optional Account, Business unit and Limit group.
+   - Specialty, Doctor, Diagnosis and Service as text.
+   - Send when: a multi-select of the four alert types.
+   - People (link to users), Teams link, Send time, Active.
+5. **General setting → System settings:** rows of Name, Value, Value type and Description. Remove any Contact Center message rows.
+6. **Daily status → Daily result.**
+   - Keep only the stored figures, including Limit of the day and the three Expected columns.
+   - Link it to Limit rule.
+   - Drop calculated columns if there are any.
+7. **Alert.**
+   - Event: a choice with the four alert types.
+   - What triggered it, Acknowledged by, Acknowledged on.
+   - Optional links to Daily result and Alert subscription.
+   - Remove Needs acknowledgement.
+8. **Action.**
+   - Links to Limit rule and Action type, and an optional link to Alert.
+   - Specialty, Doctor, Diagnosis and Service as text.
+   - Remove the custom Created by / Created on columns and Average after.
+9. **Change log → Activity log:** When, Who, Event type, Record type, Record ID, Field, Old value, New value, Note.
+10. **Reschedule item:** keep it for Phase 3; do not build on it now.
+11. **Departments:** remove `cr603_chklst_departments` from the Insurance Limit Control solution only. Never remove it from the environment, because other apps use it. **Decision needed:** where to store the department code → limit group mapping and the business unit codes, either as rows in System settings or as one small Code mapping table.
+12. **Security roles at go-live:** see the go-live steps above.
+13. **Questions for the database and IT teams:**
+    - The INP and ICU source: patient-nights and a unit per charge.
+    - A contractor code instead of the name.
+    - Why the 16 and 17 Dec summaries are identical.
 
 ## Run and check
 
 ```bash
 npm install
-npm run dev                      # http://localhost:3000 (port 3000 may be taken: use npx vite --port 3100)
+npm run dev                      # http://localhost:3000 (if taken: npx vite --port 3100 --strictPort)
 npm run build                    # typecheck + single-file build into dist/
-npm run test:calc                # 77 calculation checks (24 on SQL snapshots, 13 on roles, 5 on the data model) + 20 V7 replay checks
-ILC_URL=http://localhost:3100/ npm run e2e   # 173 browser checks (Part D checklist + TA shell + SQL snapshots + roles + departments)
+npm run test:calc                # calculation checks (SQL snapshots, roles, data model, Bupa only) + 20 V7 replay checks
+ILC_URL=http://localhost:3100/ npm run e2e   # 173 browser checks (Part D checklist, TA shell, SQL snapshots, roles, departments)
 ```
 
-All of the above passed at the end of the session. There is no lint script.
+- All of the above passed on 18 Dec. There is no lint script.
+- On Windows, stopping a background `vite` task can leave its node process running and holding the port. Find it by its command line (`vite --port 3100`) and stop that process.
 
-## 18 Dec 2026: SQL snapshots connected
+## Tools for Dataverse (read and data only)
 
-- Source data now comes from SQL (DWH) through two Dataflows into `ilc_chargeperuniquepatient` (summary) and `ilc_chargeperuniquepatientdetails` (drill-down). Both tables are added as data sources and read by the "SQL snapshots" data set (default inside the Power Apps host). How they are read, and what is exact and what is estimated: `docs/DATAVERSE-READINESS.md` › SQL snapshots.
-- Dataverse solution reviewed (read only, pac CLI): `docs/DATAVERSE-SOLUTION-REVIEW.md` (contains internal Dataflow ids: check before sharing). Schema changes it recommends wait for the product owner's approval.
-- Departments' real logical name is `cr603_chklst_departments`.
-
-## 18 Dec 2026: Dataverse security roles
-
-- Three roles created in the admin center: `Insurance Limit Control - Admin`, `- User`, `- View Only`. The app reads the signed-in user's roles (direct and through teams) in the host and maps them Admin > User > View Only; none → No access page. Details and the privileges the roles need: `docs/DATAVERSE-READINESS.md` › Security roles.
-- The earlier B7 roles (OPD Coordinator, Management, Contact Center) have no Dataverse role: they are offered in Test tools only with the later-phase screens on.
-- On 18 Dec no user held any of the three roles yet. **Enforcement is off** (`src/config/security.ts`, `ENFORCE_DATAVERSE_ROLES = false`) while developers share the app: everyone is Admin with Test tools. Turn it on at go-live.
-
-## 18 Dec 2026: data model in Chen notation (17 Dec update) applied
-
-- Limit rule has no metric column: the limit group decides patients or patient-nights.
-- No Department table: department codes map straight to a limit group (name, code, group); care units name their limit group. The Departments reference list is gone from the app.
-- Contact Center flag messages removed from Setup.
-- A charge without a unit code counts in the unit of the night stay of the same visit and day; a discharge-day charge goes to the last night's unit (`unitResolver`, mapping.ts).
-- Dataverse changes from the model are listed for approval, not made.
-
-## 18 Dec 2026: Bupa only
-
-- Dataverse (data only, no schema change): the only lookups to Account in the solution are Limit Rule › Account and Alert Recipient › Account. All 5 Limit Rules and 5 Alert Recipients now point to the Bupa account (they were empty). Done with `pac data import`; checked afterwards by fetch.
-- Code App: the "SQL snapshots" data set has Bupa as its only account, with rules for Bupa only (`SNAPSHOT_ACCOUNT_IDS` in `src/data/mock/mockRepositories.ts`). Its test copy outside the host keeps Bupa rows only (`createTestSnapshots(..., contractors)`).
-- The demo, teaching and V7 data sets still have Tawuniya, MedGulf and GIG as test fixtures: the calculation checks are tuned to them.
+- **Power Platform CLI:** `%LOCALAPPDATA%\PacCLI\pkg\tools\pac.exe` (v2.17.1), with an auth profile named `ILC` for the environment above. Run it from PowerShell; XML arguments break in Git Bash.
+- **Commands used:**
+  - `pac org fetch --xml` to read data;
+  - `pac solution export --name InsuranceLimitControl` to review the solution;
+  - `pac data export` / `pac data import` (CMT format) for data updates the product owner asked for. Leave out the `etc` attribute in the schema file, or the export fails.
+- **Adding a table as a data source:** `npx pa app add data-source --connector dataverse --table <logical name>`. This generates the service, model, schema and `power.config.json` entry.
+- **Rule:** schema changes always wait for the product owner's approval.
 
 ## Open items
 
-- Confirmed 18 Dec: **amounts are SAR** (the Dataverse Limit Rule column is still Money in EGP: change pending approval). **INP and ICU have no data source yet**: on the SQL snapshots they show "No data source yet" (`noSource` in the store).
-- SQL snapshots: no business unit (figures are "All hospitals", rules must be for All BUs); a contractor code instead of the name; confirm why the 16 and 17 Dec summaries are identical.
-- The monitored month is fixed to December 2026 (`src/domain/calendar.ts`): make it follow the latest DataDate before January.
-- Setup (accounts, limit rules, mappings) is still mock: Bupa's limit and the "OPD & ER" / "Outpatient" / "ER" department mappings live only in the test setup until the setup tables are connected.
-
+- The Dataverse approval list above.
+- Connect the setup tables (accounts, limit rules, subscriptions, settings, mappings) once they exist. Until then, Bupa's limit and the department mappings live only in the app's mock setup.
+- Make the monitored month follow the latest DataDate instead of the fixed December 2026 (`src/domain/calendar.ts`).
+- Remove the dummy insurers from the demo, teaching and V7 data sets if the product owner wants this, rewriting the checks around Bupa.
 - Part C "later" changes (L1–L9) of the build guide.
-- Dataverse: connect tables as they are created; Departments columns to verify; people and current user from systemuser + security roles.
-- Power Automate flows for Teams delivery, scheduled summaries and the system rows of the Activity log (simulated in the mock).
-- Reload keeps the screen but not in-memory context (filters, open sections).
+- Power Automate flows for Teams delivery, the scheduled summaries and the system rows of the Activity log. These are simulated in the mock.
+- Reload keeps the screen but not the in-memory context (filters, open sections).
