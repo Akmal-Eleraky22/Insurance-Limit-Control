@@ -70,6 +70,13 @@ function AlertsTab({ all, toggle, mine, list }: { all: boolean; toggle: React.Re
   return (
     <div>
       <p className="note" style={{ marginBottom: 10 }}>One alert is raised each time a status gets worse. Warning and Over limit describe the month to date. Expected warning and Expected over limit are forecasts of month-end: nothing has happened yet. Every alert stays open until someone acknowledges it. Who receives which alert is set in Alert subscriptions.</p>
+      {c.source === "snapshot" && (c.levelAlerts.loading || c.levelAlerts.errors.length > 0 || c.levelAlerts.diagnosis > 0) && (
+        <div className="note" data-level-alerts style={{ marginBottom: 10 }}>
+          {c.levelAlerts.loading && <p>Reading the details watched by specialty, doctor and service subscriptions…</p>}
+          {c.levelAlerts.errors.length > 0 && <p className="t-red">Specialty, doctor and service alerts could not be worked out: {c.levelAlerts.errors[0]}</p>}
+          {c.levelAlerts.diagnosis > 0 && <p>{c.levelAlerts.diagnosis} subscription{c.levelAlerts.diagnosis === 1 ? " has" : "s have"} a diagnosis. The SQL data has no diagnosis, so {c.levelAlerts.diagnosis === 1 ? "it raises" : "they raise"} no alerts here.</p>}
+        </div>
+      )}
       <div className="toolbar">
         <QuickChips value={type} onChange={setType} items={[["open", "Open", scoped.filter(c.isOpen).length] as [AlertType | "all" | "open", string, number], ["all", "All", scoped.length], ...ALERT_TYPES.map((t) => [t, ALERT_LABEL[t], scoped.filter((a) => a.type === t).length] as [AlertType, string, number])]} />
         <div className="grow" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}><SearchBox value={q} onChange={setQ} placeholder="Search alert, rule or trigger" />{toggle}</div>

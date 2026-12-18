@@ -84,8 +84,19 @@ export function createTestSnapshots(feed: DotcareFeed, setup: Setup, contractors
       });
       return out;
     },
+    async loadDetailSlice(from, to, slice) {
+      const b = build(), out: SnapshotDetailRow[] = [];
+      for (const day of [...b.days].sort((x, y) => x - y)) {
+        const d = iso(day);
+        if (d < from || d > to) continue;
+        (await this.loadDetails(d)).forEach((r) => {
+          if ((slice.specialty == null || r.specialty === slice.specialty) && (slice.doctorKey == null || r.doctorKey === slice.doctorKey) && (slice.serviceId == null || r.serviceId === slice.serviceId)) out.push(r);
+        });
+      }
+      return out;
+    },
   };
 }
 
 /** For data sets without snapshots. */
-export const noSnapshots: ChargeSnapshotRepository = { kind: "test", loadSummary: async () => [], loadDetails: async () => [] };
+export const noSnapshots: ChargeSnapshotRepository = { kind: "test", loadSummary: async () => [], loadDetails: async () => [], loadDetailSlice: async () => [] };

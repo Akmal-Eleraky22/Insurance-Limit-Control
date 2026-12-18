@@ -18,6 +18,7 @@ import type { IGetAllOptions } from "../../generated/models/CommonModels";
 import { normalizeDataDate, toNumber } from "../../domain/engine/snapshots";
 import type { SnapshotDetailRow, SnapshotSummaryRow } from "../../domain/types";
 import type { ChargeSnapshotRepository } from "../repositories";
+import type { DetailSliceFilter } from "../../domain/engine/snapshotAlerts";
 
 interface Page<T> { success: boolean; data?: T[]; skipToken?: string; error?: { message?: string } }
 
@@ -61,16 +62,31 @@ export class DataverseChargeSnapshotRepository implements ChargeSnapshotReposito
   }
 
   async loadDetails(dataDate: string): Promise<SnapshotDetailRow[]> {
+    return this.readDetails(dataDate, dataDate, "");
+  }
+
+  async loadDetailSlice(from: string, to: string, slice: DetailSliceFilter): Promise<SnapshotDetailRow[]> {
+    const parts: string[] = [];
+    const whole = (v: string) => /^\d+$/.test(v);
+    if (slice.specialty != null) parts.push(`ilc_specialty eq '${slice.specialty.replace(/'/g, "''")}'`);
+    if (slice.doctorKey != null && whole(slice.doctorKey)) parts.push(`ilc_doctorkey eq ${slice.doctorKey}`);
+    if (slice.serviceId != null && whole(slice.serviceId)) parts.push(`ilc_serviceid eq ${slice.serviceId}`);
+    const rows = await this.readDetails(from, to, parts.map((p) => " and " + p).join(""));
+    // A key that is not a whole number cannot go into the query: filter it here instead.
+    return rows.filter((r) => (slice.doctorKey == null || r.doctorKey === slice.doctorKey) && (slice.serviceId == null || r.serviceId === slice.serviceId));
+  }
+
+  private async readDetails(from: string, to: string, extraFilter: string): Promise<SnapshotDetailRow[]> {
     const rows = await readAll("Charge Per Unique Patient Details", (o) => Ilc_chargeperuniquepatientdetailsesService.getAll(o), {
       select: ["ilc_chargeperuniquepatientdetailsid", "ilc_datadate", "ilc_contractorname", "ilc_medicaldepartment", "ilc_specialty", "ilc_doctorkey", "ilc_doctorname", "ilc_serviceid", "ilc_servicename", "ilc_charge", "ilc_uniquepatient", "createdon"],
-      filter: dateFilter(dataDate, dataDate),
+      filter: dateFilter(from, to) + extraFilter,
     });
     const out: SnapshotDetailRow[] = [];
     rows.forEach((r) => {
       const d = normalizeDataDate(r.ilc_datadate);
-      if (d !== dataDate) return;
+      if (!d || d < from || d > to) return;
       out.push({
-        id: r.ilc_chargeperuniquepatientdetailsid, dataDate: d, contractor: text(r.ilc_contractorname), medicalDepartment: text(r.ilc_medicaldepartment),
+        id: r.ilc_chargeperuniquepatientdetailsid, dataDate: d as string, contractor: text(r.ilc_contractorname), medicalDepartment: text(r.ilc_medicaldepartment),
         specialty: text(r.ilc_specialty), doctorKey: r.ilc_doctorkey == null ? "" : String(r.ilc_doctorkey), doctorName: text(r.ilc_doctorname),
         serviceId: r.ilc_serviceid == null ? "" : String(r.ilc_serviceid), serviceName: text(r.ilc_servicename),
         charge: num(r.ilc_charge), uniquePatients: num(r.ilc_uniquepatient), createdOn: text(r.createdon),

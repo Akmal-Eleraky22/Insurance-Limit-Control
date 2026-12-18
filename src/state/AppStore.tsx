@@ -9,13 +9,14 @@ import { createRepositories, defaultScenario, liveActionTypes, SCENARIOS, type R
 import type { SetupCollection, SetupSingleton } from "../data/repositories";
 import { DIM, iso, isoToDay } from "../domain/calendar";
 import { GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, registerValueNames, TEAM_AUDIENCE, valName, CC_TEAM } from "../domain/constants";
-import { alertMessages, alertRaisedEntries, operationalAlerts, sortAlerts, subscriptionAlerts } from "../domain/engine/alerts";
+import { alertMessages, alertRaisedEntries, levelScope, operationalAlerts, sortAlerts, subscriptionAlerts } from "../domain/engine/alerts";
+import { diagnosisSubscriptions, sliceFilter, snapshotLevelAlerts, snapshotLevelSubscriptions } from "../domain/engine/snapshotAlerts";
 import { fieldValue, level, pathText } from "../domain/engine/drill";
 import { simulateExecution, type ExecutionResult } from "../domain/engine/execution";
 import { evaluate, ruleOnDay, type Evaluation } from "../domain/engine/limits";
 import { buildReadModel, ruleKey, withExtraLines, type ReadModel, type ResolvedLine, type RuleIndex, type VT } from "../domain/engine/readModel";
 import { unmappedCheck, type UnmappedCode } from "../domain/engine/mapping";
-import { buildSnapshotModel, detailValues, filterDetails, resolveDetails, snapshotDateOn, SOURCE_BU } from "../domain/engine/snapshots";
+import { buildSnapshotModel, detailValues, filterDetails, resolveDetails, snapshotDateOn, SOURCE_BU, type DetailLine } from "../domain/engine/snapshots";
 import { scheduledMessages, type SummaryContent } from "../domain/engine/summaries";
 import { shortDay } from "../domain/calendar";
 import { navigationItems, navigationTree, screenFromHash, screenHref } from "../navigation";
@@ -86,6 +87,10 @@ function useAppState() {
   const detailCache = useRef(new Map<string, SnapshotDetailRow[]>());
   const [detailRows, setDetailRows] = useState<{ date: string; rows: SnapshotDetailRow[] } | null>(null);
   const [detailState, setDetailState] = useState<{ loading: boolean; error: string | null }>({ loading: false, error: null });
+  /** Detail slices watched by specialty / doctor / service subscriptions, every DataDate of the month (snapshotAlerts.ts). */
+  const sliceCache = useRef(new Map<string, SnapshotDetailRow[]>());
+  const [slices, setSlices] = useState<Record<string, SnapshotDetailRow[]>>({});
+  const [sliceState, setSliceState] = useState<{ loading: boolean; errors: string[] }>({ loading: false, errors: [] });
 
   /* ---------- Loading ---------- */
   const load = useCallback(async (sc: ScenarioDef) => {
@@ -115,6 +120,8 @@ function useAppState() {
       const bus = snapSet ? [SOURCE_BU] : refBus;
       detailCache.current = new Map();
       setDetailRows(null);
+      sliceCache.current = new Map();
+      setSlices({});
       if (snapSet) {
         const days = summary.map((r) => isoToDay(r.dataDate)).filter((d) => d >= 1 && d <= DIM);
         setAsof(days.length ? Math.max(...days) : 1);
@@ -220,11 +227,47 @@ function useAppState() {
   const fm = data?.setup.general.forecastMethod || "trailing7";
   const m: Evaluation | null = useMemo(() => (rule ? evaluate(x, rule, asof, fm) : null), [x, rule, asof, fm]);
 
+  /* ---------- Specialty / doctor / service subscriptions on the SQL snapshots: read their slices of the details ---------- */
+  const sliceSubs = useMemo(() => (data?.snap && snapModel ? snapshotLevelSubscriptions(data.setup.subscriptions) : []), [data?.snap, data?.setup.subscriptions, snapModel]);
+  const sliceRange = snapModel && snapModel.info.dates.length ? [snapModel.info.dates[0], snapModel.info.dates[snapModel.info.dates.length - 1]] as const : null;
+  const sliceSig = (sub: AlertSubscription) => JSON.stringify([sliceFilter(levelScope(sub)), sliceRange]);
+  const sliceWanted = sliceSubs.map(sliceSig).filter((x, i, a) => a.indexOf(x) === i).sort().join("\n");
+  useEffect(() => {
+    if (!data?.snap || !sliceRange || !sliceWanted) { setSliceState({ loading: false, errors: [] }); return; }
+    let live = true;
+    const want = sliceSubs.map((sub) => ({ sig: sliceSig(sub), sub })).filter((x, i, a) => a.findIndex((y) => y.sig === x.sig) === i);
+    const missing = want.filter((x) => !sliceCache.current.has(x.sig));
+    const publish = (errors: string[]) => { if (!live) return; setSlices(Object.fromEntries(want.filter((x) => sliceCache.current.has(x.sig)).map((x) => [x.sig, sliceCache.current.get(x.sig)!]))); setSliceState({ loading: false, errors }); };
+    if (!missing.length) { publish([]); return; }
+    setSliceState({ loading: true, errors: [] });
+    Promise.allSettled(missing.map((x) => data.repos.snapshots.loadDetailSlice(sliceRange[0], sliceRange[1], sliceFilter(levelScope(x.sub))).then((rows) => sliceCache.current.set(x.sig, rows))))
+      .then((res) => publish(res.flatMap((r) => (r.status === "rejected" ? [r.reason instanceof Error ? r.reason.message : String(r.reason)] : []))));
+    return () => { live = false; };
+  }, [data?.repos, data?.snap, sliceWanted]);
+  /** subscription id → DataDate → resolved detail lines of its slice. */
+  const sliceLines = useMemo(() => {
+    const out = new Map<string, Map<string, DetailLine[]>>();
+    if (!data?.snap) return out;
+    sliceSubs.forEach((sub) => {
+      const rows = slices[sliceSig(sub)];
+      if (!rows) return;
+      const byDate = new Map<string, SnapshotDetailRow[]>();
+      rows.forEach((r) => byDate.set(r.dataDate, (byDate.get(r.dataDate) || []).concat([r])));
+      const m = new Map<string, DetailLine[]>();
+      byDate.forEach((rs, d) => { const res = resolveDetails(rs, data.setup); registerValueNames(res.names); m.set(d, res.lines); });
+      out.set(sub.id, m);
+    });
+    return out;
+  }, [slices, sliceSubs, mappingSig]);
+
   /* ---------- Alerts, notifications, summaries, mapping check ---------- */
   const alerts: Alert[] = useMemo(() => {
     if (!data) return [];
-    return sortAlerts(operationalAlerts(data.setup, data.bus, indexOf, asof).concat(subscriptionAlerts(data.setup, data.bus, indexOf, asof, valName)));
-  }, [data?.setup, data?.bus, indexOf, asof]);
+    const level = snapModel
+      ? snapshotLevelAlerts(data.setup, data.setup.subscriptions, sliceLines, snapModel.info.dates, asof, valName)
+      : subscriptionAlerts(data.setup, data.bus, indexOf, asof, valName);
+    return sortAlerts(operationalAlerts(data.setup, data.bus, indexOf, asof).concat(level));
+  }, [data?.setup, data?.bus, indexOf, asof, snapModel, sliceLines]);
   /** Every alert is open until someone acknowledges it (no "needs acknowledgement" setting). */
   const isOpen = (a: Alert) => !data?.ops.acks[a.id];
   /** Alerts within the user's scope (an OPD Coordinator sees their own BU). */
@@ -607,6 +650,8 @@ function useAppState() {
     noSource: (g: LimitGroup | "All") => snapMode && g !== "All" && GROUP_UNIT[g] === "night",
     /** Settings › Action types reads and writes the Dataverse table Action Type. */
     actionTypesLive: liveActionTypes(scenario.id),
+    /** SQL snapshots: specialty / doctor / service subscriptions being read, read errors, and subscriptions with a diagnosis (no source). */
+    levelAlerts: { loading: sliceState.loading, errors: sliceState.errors, diagnosis: snapMode ? diagnosisSubscriptions(data?.setup.subscriptions || []).length : 0 },
     snap: snapModel?.info || null, snapKind: data?.snap?.kind || null,
     /** Snapshot details of the selected rule for the as-of day (`all`: every account and group). */
     detail: { date: detailRows?.date || null, wanted: detailDate, loading: detailState.loading, error: detailState.error, lines: detailLines, all: details?.lines || [], duplicates: details?.duplicates || 0 },

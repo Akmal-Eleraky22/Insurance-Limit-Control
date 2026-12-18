@@ -9,6 +9,7 @@ import type {
   Acknowledgement, Action, ActivityEntry, BusinessUnit, NextMonthRequest, DotcareFeed, DuplicateCodeAttempt, MonthCloseSnapshot,
   Notification, Operations, Person, PlanState, Prospect, RescheduleItem, RoleKey, Setup, SnapshotDetailRow, SnapshotSummaryRow,
 } from "../domain/types";
+import type { DetailSliceFilter } from "../domain/engine/snapshotAlerts";
 
 /** Existing Dataverse tables: Business Unit (`businessunit`) and Departments. Read only for this app. */
 export interface ReferenceDataRepository {
@@ -72,6 +73,11 @@ export interface ChargeSnapshotRepository {
   readonly kind: "dataverse" | "test";
   loadSummary(from: string, to: string): Promise<SnapshotSummaryRow[]>;
   loadDetails(dataDate: string): Promise<SnapshotDetailRow[]>;
+  /**
+   * The detail rows of every DataDate from `from` to `to` for one specialty / doctor / service (the slice an alert
+   * subscription watches). Filtered at the source, so only those rows are read.
+   */
+  loadDetailSlice(from: string, to: string, slice: DetailSliceFilter): Promise<SnapshotDetailRow[]>;
 }
 
 /** System-created and user-created operational records (feature 30-35, 50). */

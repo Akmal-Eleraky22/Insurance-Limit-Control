@@ -494,6 +494,28 @@ ok("Snapshots: drill-down has rows", (await page.locator('[data-source="snapshot
   ok("Snapshots: the estimate is checked against the summary", (await page.locator("[data-estimate-check]").count()) === 1);
 }
 await bad("SQL snapshots · Drill-down");
+{
+  // Specialty subscription on the SQL data: subscribe from the drill-down row, then its alert appears on the Alerts screen.
+  const hot = page.locator('[data-source="snapshot"] tbody tr.d0[data-exact="0"]').filter({ hasText: /Above limit|Warning/ }).first();
+  const specSnap = await hot.getAttribute("data-name");
+  await hot.getByRole("button", { name: /^Subscribe to alerts/ }).click();
+  await dialog.waitFor();
+  await dialog.getByRole("checkbox", { name: /Insurance Analyst A/ }).check();
+  await dialog.getByRole("button", { name: "Save subscription" }).click();
+  await page.waitForTimeout(600);
+  ok("Snapshots: specialty subscription saved from the drill-down", (await toast()).includes("Subscription added"));
+  await alertsTab("Alerts");
+  await page.locator(".qchips .qchip").filter({ hasText: /^All/ }).first().click();
+  await page.waitForTimeout(800);
+  await page.waitForSelector("[data-alerts]", { timeout: 30000 });
+  const rows = await page.locator("[data-alerts] tbody tr").allInnerTexts();
+  const mine = rows.filter((r) => r.includes(specSnap + ": now"));
+  ok("Snapshots: the specialty subscription raises its alert on the SQL data", mine.length > 0, mine[0] || rows.slice(0, 2).join(" / "));
+  ok("Snapshots: the specialty alert says its patients are estimated", mine.some((r) => r.includes("≈") && r.includes("estimated")));
+  await bad("SQL snapshots · Alerts");
+  await nav("drill");
+  await page.waitForSelector('[data-source="snapshot"] tbody tr', { timeout: 30000 });
+}
 await page.locator('select[aria-label="As of"]').selectOption("7");
 await page.waitForTimeout(500);
 ok("Snapshots: a day without a snapshot is named", (await page.locator("[data-source-note]").innerText()).includes("No snapshot on"));

@@ -25,6 +25,8 @@ import { permsFor } from "../src/domain/permissions";
 import { buildSnapshotModel, detailCut, detailTotals, estimatePatients, detailValues, filterDetails, latestLoad, normalizeDataDate, resolveDetails, roundingTolerance, snapshotDateOn, SOURCE_BU } from "../src/domain/engine/snapshots";
 import { createTestSnapshots, TEST_SNAPSHOT_GAP_DAY, TEST_SNAPSHOT_STALE_DAY } from "../src/data/mock/testSnapshots";
 import { snapshotSetup } from "../src/data/mock/mockRepositories";
+import { diagnosisSubscriptions, sliceFilter, snapshotLevelAlerts, snapshotLevelSubscriptions } from "../src/domain/engine/snapshotAlerts";
+import type { AlertSubscription } from "../src/domain/types";
 import { actionTypeFromDataverse, actionTypeToDataverse, isGuid } from "../src/data/dataverse/actionTypeMapping";
 import { toNumber } from "../src/domain/engine/snapshots";
 import { Ilc_actiontypesilc_ownerteam } from "../src/generated/models/Ilc_actiontypesModel";
@@ -270,6 +272,38 @@ check("ICU average example: 1,020,000 ÷ 150 nights = 6,800", near(calculateIcuA
       const bySvc = detailCut(filterDetails(bl, { spec: bySpec[0].v, doc: detailValues(filterDetails(bl, { spec: bySpec[0].v }), "doc")[0] }), "svc", brule.limit);
       const one = bySvc.find((r) => r.exact && r.n > 0);
       check("Details: single-row group average = charge ÷ unique patients", !!one && near(one.avg, one.charge / one.n) && near(one.contribution, one.charge - brule.limit * one.n, 0.01));
+
+      // Specialty / doctor / service subscriptions on the snapshots (snapshotAlerts.ts).
+      {
+        const lset = { ...sset, general: { ...sset.general, levelMin: 10 } };
+        const sub = (o: Partial<AlertSubscription>): AlertSubscription => ({ id: "SUB-T", type: "instant", accountId: "All", buId: "All", group: "All", scope: { doc: "DR-77" }, sendWhen: ["warning", "overLimit"], people: [], teamsLink: "", time: "", active: true, fromDay: 1, ...o });
+        const line = (charge: number, n: number, svc = "SV-1") => ({ id: svc + charge, accountId: "acc-bupa", group: "OPD_ER" as const, vt: "E" as const, medicalDepartment: "Outpatient", spec: "Emergency", doc: "DR-77", svc, charge, n });
+        // Limit 1,000: 900 Within → 960 Warning → 970 Warning → 1,050 Over limit → 980 Warning → 1,020 Over limit
+        const days: [number, number][] = [[3, 9000], [5, 9600], [6, 9700], [9, 10500], [11, 9800], [14, 10200]];
+        const dates = days.map(([d]) => iso(d));
+        const byDate = new Map(days.map(([d, c]) => [iso(d), [line(c, 10)]]));
+        const both = snapshotLevelAlerts(lset, [sub({})], new Map([["SUB-T", byDate]]), dates, 31, (v) => v);
+        check("Level alerts on snapshots: one alert each time the doctor gets worse (Warning d5, Over limit d9, Over limit again d14)",
+          both.map((a) => a.type + "@" + a.day).join() === "warning@5,overLimit@9,overLimit@14", both.map((a) => a.type + "@" + a.day).join());
+        const overOnly = snapshotLevelAlerts(lset, [sub({ sendWhen: ["overLimit"] })], new Map([["SUB-T", byDate]]), dates, 31, (v) => v);
+        check("Level alerts on snapshots: Send when Over limit only → no Warning alerts", overOnly.map((a) => a.type + "@" + a.day).join() === "overLimit@9,overLimit@14");
+        check("Level alerts on snapshots: only up to the as-of day", snapshotLevelAlerts(lset, [sub({})], new Map([["SUB-T", byDate]]), dates, 8, (v) => v).length === 1);
+        check("Level alerts on snapshots: from the day the subscription was added (its first status counts as getting worse)", snapshotLevelAlerts(lset, [sub({ fromDay: 10 })], new Map([["SUB-T", byDate]]), dates, 31, (v) => v).map((a) => a.type + "@" + a.day).join() === "warning@11,overLimit@14");
+        // Several rows: patients estimated per doctor (most-patients service), the alert says so.
+        const grouped = new Map([[iso(3), [line(6000, 10, "SV-1"), line(5000, 4, "SV-2")]]]);
+        const g1 = snapshotLevelAlerts(lset, [sub({ scope: { spec: "Emergency" } })], new Map([["SUB-T", grouped]]), [iso(3)], 31, (v) => v);
+        check("Level alerts on snapshots: several rows use the estimated patients (11,000 ÷ 10 → Over limit, marked ≈)", g1.length === 1 && g1[0].type === "overLimit" && g1[0].trigger.includes("≈ 1100.00") && g1[0].trigger.includes("estimated"), g1.map((a) => a.trigger).join());
+        check("Level alerts on snapshots: fewer patients than the minimum → no status, no alert", snapshotLevelAlerts(lset, [sub({})], new Map([["SUB-T", new Map([[iso(3), [line(50000, 9)]]])]]), [iso(3)], 31, (v) => v).length === 0);
+        const dx = sub({ id: "SUB-DX", scope: { dx: "J18" } });
+        check("Level alerts on snapshots: a diagnosis subscription is not judged (no diagnosis in the source)", snapshotLevelSubscriptions([dx]).length === 0 && diagnosisSubscriptions([dx]).length === 1);
+        check("Level alerts on snapshots: scope values become the source filter", JSON.stringify(sliceFilter({ spec: "Emergency", doc: "DR-123", svc: "SV-9" })) === JSON.stringify({ specialty: "Emergency", doctorKey: "123", serviceId: "9" }));
+        // The test copy reads a slice for every snapshot date, the same rows as reading each date in full.
+        const spec0 = det.find((r) => r.specialty)!.specialty;
+        const slice = await snapRepo.loadDetailSlice(iso(1), iso(17), { specialty: spec0 });
+        let full = 0;
+        for (const d of [...new Set(summary.map((r) => r.dataDate))].filter((d) => d <= iso(17))) full += (await snapRepo.loadDetails(d)).filter((r) => r.specialty === spec0).length;
+        check("Level alerts on snapshots: a slice holds every date's rows for that specialty", slice.length > 0 && slice.length === full && slice.every((r) => r.specialty === spec0) && new Set(slice.map((r) => r.dataDate)).size > 1, `${slice.length} vs ${full}`);
+      }
 
       // Details are not unique on their values (seen in the real data): keep such rows; drop only an older load.
       const twin = (id: string, charge: number, createdOn: string) => ({ ...det[0], id, charge, createdOn });
