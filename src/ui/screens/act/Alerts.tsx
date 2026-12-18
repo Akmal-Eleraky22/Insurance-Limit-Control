@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { fmtDay, fmtISO, iso, shortDay } from "../../../domain/calendar";
-import { ALERT_EXPLAIN, ALERT_LABEL, ALERT_TYPES, FIELD, GROUP_LABEL, GROUP_UNIT, isExpected, SUBSCRIPTION_TYPE_LABEL, valName } from "../../../domain/constants";
+import { ALERT_EXPLAIN, ALERT_LABEL, ALERT_TYPES, FIELD, GROUP_LABEL, GROUP_UNIT, isExpected, ownedBy, CC_TEAM, SUBSCRIPTION_TYPE_LABEL, valName } from "../../../domain/constants";
 import { pathText } from "../../../domain/engine/drill";
 import { peopleFor, subscriptionsFor } from "../../../domain/engine/alerts";
 import { avg, int, pct } from "../../../domain/format";
@@ -34,7 +34,7 @@ export function Alerts() {
   if (detail) return <AlertDetail a={detail} />;
   const inScope = (o: { buId?: string }) => !c.role.buId || o.buId === c.role.buId;
   const mine = (o: { accountId: string; buId: string; group: string }) => o.accountId === c.sel.accountId && o.buId === c.sel.buId && o.group === c.sel.group;
-  const actionsIn = c.data.ops.actions.filter((a) => inScope(a) && (!c.perms.team || c.perms.insurance || a.owner === c.perms.team));
+  const actionsIn = c.data.ops.actions.filter((a) => inScope(a) && (!c.perms.team || c.perms.insurance || ownedBy(a.owner, c.perms.team!)));
   const toggle = (
     <div className="seg" role="group" aria-label="Scope">
       <button type="button" aria-pressed={!all} onClick={() => setAll(false)}>This selection</button>
@@ -139,7 +139,7 @@ function ActionsTab({ all, toggle, mine, list }: { all: boolean; toggle: React.R
 
 function TasksTab() {
   const c = useData();
-  const cc = c.data.ops.actions.filter((a) => a.owner === "Contact Center");
+  const cc = c.data.ops.actions.filter((a) => a.owner === CC_TEAM);
   const jr = Object.values(c.data.ops.nextMonthRequests).sort((a, b) => (a.id < b.id ? -1 : 1));
   return (
     <div>

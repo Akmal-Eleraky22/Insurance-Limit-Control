@@ -10,7 +10,7 @@ import type { LimitStatus, Scope, ScopeField } from "../../../domain/types";
 import { useData } from "../../../state/AppStore";
 import { Button, Card, Check, Chip, Empty, Field, LevelChip, PageHead, Safety, SearchBox, Segmented, Select } from "../../components/primitives";
 import { KeyStrip, NoRule, NoSource } from "./common";
-import { detailCut, detailTotals, filterDetails, roundingTolerance, type DetailCutRow, type DetailLine } from "../../../domain/engine/snapshots";
+import { detailCut, detailTotals, estimatePatients, filterDetails, roundingTolerance, type DetailCutRow, type DetailLine } from "../../../domain/engine/snapshots";
 
 interface Row { r: CutRow; k: ScopeField; kid?: ScopeField; depth: number; id: string; scope: Scope; s: LimitStatus; red: number; amber: number; kids: number }
 const PLURAL: Record<string, [string, string]> = { doc: ["doctor", "doctors"], dx: ["diagnosis", "diagnoses"], spec: ["specialty", "specialties"] };
@@ -161,7 +161,7 @@ function SnapshotDrill() {
       rs.forEach((r) => {
         const me = id + "/" + k + ":" + r.v, mine = kid ? ls.filter((l) => fieldOf(l, k) === r.v) : [], sc = { ...scope, [k]: r.v };
         const kids = kid ? new Set(mine.map((l) => fieldOf(l, kid))).size : 0;
-        out.push({ r, k, kid, depth, id: me, scope: sc, s: r.exact ? rowStatus(r.charge, r.n, c.rule!, min) : "nodata", kids });
+        out.push({ r, k, kid, depth, id: me, scope: sc, s: rowStatus(r.charge, r.est, c.rule!, min), kids });
         if (kid && (open[me] || (q && depth === 0))) walk(mine, depth + 1, sc, me);
       });
     };
@@ -201,7 +201,7 @@ function SnapshotDrill() {
           <div className="grow" style={{ display: "flex", gap: 8 }}>{Object.keys(open).length > 0 && <Button onClick={() => c.setDrill({ open: {} })}>Close all</Button>}</div>
         </div>
         <Safety />
-        <p className="note" style={{ margin: "10px 0" }}>Charge adds up at every level. Patients, average and status are exact only for a row that is one SQL row (one doctor and one service{opd ? " in Outpatient or ER" : ""}). Above that, one patient can appear in several rows, so those cells are left empty. The limit applies to the whole account; a row above it is a place to look, not a breach.</p>
+        <p className="note" style={{ margin: "10px 0" }}>Charge adds up at every level. Patients, average and status are exact for a row that is one SQL row (one doctor and one service{opd ? " in Outpatient or ER" : ""}). For a row that groups several SQL rows they are estimated (≈): SQL counts patients per doctor and service, so one visit appears in many rows (examination, tests, supplies). The estimate takes, for each doctor, the service with the most patients (usually Examination) and adds the doctors up. The limit applies to the whole account; a row above it is a place to look, not a breach.</p>
         {c.detail.loading ? <Empty title="Loading the details…" /> : !rows.length ? <Empty title={q ? "No rows match the search" : "No detail rows for this limit on this date"} /> : (
           <div className="tw sticky-first"><table className="dt" data-drill={view} data-source="snapshot"><thead>
             <tr><th>{levels.map((k) => FIELD[k]).join(" › ")}</th><th>Status</th><th className="n">Patients</th><th className="n">Charge (SAR)</th><th className="n">Share</th><th className="n">Average</th><th className="n">Over / under (SAR)</th>{c.perms.createAction && <th></th>}</tr>
@@ -215,12 +215,12 @@ function SnapshotDrill() {
                     <div><b>{valName(r.v)}</b>{x.kids > 0 && <small>{x.kids} {SNAP_PLURAL[x.kid!]?.[x.kids === 1 ? 0 : 1] || "rows"} · {int(r.rows)} rows</small>}
                       {(na > 0 || nw > 0) && <span className="marks">{na > 0 && <button type="button" className="chip brand sm" onClick={() => { c.setAlertTab("actions"); c.go("alerts"); }}>{na} {na === 1 ? "action" : "actions"}</button>}{nw > 0 && <button type="button" className="chip brand sm" onClick={() => c.perms.editSetup ? c.go("subscriptions") : (c.setAlertTab("alerts"), c.go("alerts"))}>Subscription on</button>}</span>}
                     </div></div></td>
-                  <td>{r.exact ? <LevelChip s={x.s} nights={false} /> : <span className="note">—</span>}</td>
-                  <td className="n">{r.exact ? int(r.n) : <span className="note" title="Not shown: one patient can be in several of these rows">—</span>}</td>
+                  <td><LevelChip s={x.s} nights={false} /></td>
+                  <td className="n" data-patients={r.exact ? "exact" : "estimate"}>{r.exact ? int(r.n) : <span title={`Estimated: for each doctor the service with the most patients (usually Examination), doctors added up. Adding all ${int(r.rows)} rows would give ${int(r.n)}, counting one visit many times.`}>≈ {int(r.est)}</span>}</td>
                   <td className="n"><b>{int(r.charge)}</b></td>
                   <td className="n">{shown ? pct(r.charge / shown) : "—"}</td>
-                  <td className="n">{r.exact ? avg(r.avg) : "—"}</td>
-                  <td className={"n " + (r.contribution != null && r.contribution > 0 ? "t-red" : "")}>{r.contribution == null ? "—" : <b>{signed(r.contribution)}</b>}</td>
+                  <td className="n">{r.avg == null ? "—" : (r.exact ? "" : "≈ ") + avg(r.avg)}</td>
+                  <td className={"n " + (r.contribution != null && r.contribution > 0 ? "t-red" : "")}>{r.contribution == null ? "—" : <b>{r.exact ? "" : "≈ "}{signed(r.contribution)}</b>}</td>
                   {c.perms.createAction && <td><div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                     <Button size="xs" disabled={miss} title={miss ? "The value is missing in the source" : undefined} aria-label={"Create action for " + nm} onClick={() => c.setActionDraft({ scope: x.scope, level: true, direction: r.contribution != null && r.contribution > 0 && hot ? "Decrease" : "" })}>Action</Button>
                     {c.perms.editSetup && <Button size="xs" disabled={miss} title={miss ? "The value is missing in the source" : "Add an alert subscription for this row"} aria-label={"Subscribe to alerts for " + nm} onClick={() => c.setSubscriptionDraft({ accountId: c.sel.accountId, buId: c.sel.buId, group: g, scope: x.scope, type: "instant" })}>Alert</Button>}
@@ -228,12 +228,13 @@ function SnapshotDrill() {
                 </tr>
               );
             })}</tbody>
-            <tfoot><tr><td>Total{vt ? ` · ${vt === "R" ? "ER" : "Outpatient"}` : ""}</td><td></td><td className="n">{!vt && sameDay ? int(c.m.N) : "—"}</td><td className="n">{int(shown)}</td><td className="n">{shown ? "100%" : "—"}</td><td className="n">{!vt && sameDay ? avg(c.m.avg) : "—"}</td><td className="n">{!vt && sameDay ? signed(c.m.C - L * c.m.N) : "—"}</td>{c.perms.createAction && <td></td>}</tr></tfoot>
+            <tfoot><tr><td>Total{vt ? ` · ${vt === "R" ? "ER" : "Outpatient"}` : ""}</td><td></td><td className="n">{!vt && sameDay ? int(c.m.N) : <span title="Estimated from the rows by doctor">≈ {int(estimatePatients(lines))}</span>}</td><td className="n">{int(shown)}</td><td className="n">{shown ? "100%" : "—"}</td><td className="n">{!vt && sameDay ? avg(c.m.avg) : "—"}</td><td className="n">{!vt && sameDay ? signed(c.m.C - L * c.m.N) : "—"}</td>{c.perms.createAction && <td></td>}</tr></tfoot>
           </table></div>
         )}
         <div className="recon">
           {!q && rows.length > 0 && <Check ok={Math.round(sumC) === Math.round(shown)}>the rows add up to the total charge of the details</Check>}
           {!vt && sameDay && c.detail.lines.length > 0 && (() => { const gap = tot.charge - c.m.C, fits = Math.abs(gap) <= roundingTolerance(c.detail.lines.length); return <Check ok={fits}>the details add up to the summary charge ({sar(c.m.C)}){Math.abs(gap) < 1 ? "" : fits ? `, within rounding: the details give ${sar(tot.charge)}` : `: the details give ${sar(tot.charge)}`}</Check>; })()}
+          {!vt && sameDay && c.detail.lines.length > 0 && (() => { const e = estimatePatients(all), off = c.m.N ? (e - c.m.N) / c.m.N : 0; return <span className="note" data-estimate-check>Estimate check: the rows by doctor give ≈ {int(e)} patients; the SQL summary counts {int(c.m.N)}{c.m.N ? ` (${off >= 0 ? "+" : ""}${pct(off)})` : ""}.</span>; })()}
           <span className="note">Total patients and average are the SQL summary (each patient counted once). A row needs at least {min} patients to get a status.</span>
         </div>
       </Card>

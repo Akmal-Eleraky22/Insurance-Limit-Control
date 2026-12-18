@@ -10,7 +10,7 @@
  * Items a role may not use are hidden, never shown disabled; the store refuses the change as well.
  */
 import type { BusinessUnit, RoleKey, ScopeField } from "./types";
-import { ROLE_LABEL } from "./constants";
+import { CC_TEAM, OPD_TEAM, ROLE_LABEL } from "./constants";
 import { ILC_ROLE_NAMES } from "./securityRoles";
 
 export type ScreenId =
@@ -125,7 +125,7 @@ export function permsFor(roleId: string, laterPhases = false): Perms {
     flex: co && laterPhases,
     cuts: ins || co || viewer ? ["spec", "doc", "dx"] : ["spec", "dx"],
     tabs: k === "cc" ? ["tasks"] : k === "none" ? [] : (["alerts", "actions"] as AlertTab[]).concat(laterPhases && (ins || co) ? ["resched"] : []),
-    team: co ? "OPD Coordinators" : k === "cc" ? "Contact Center" : null,
+    team: co ? OPD_TEAM : k === "cc" ? CC_TEAM : null,
     audience: co ? "OPD Coordinators of the BU" : k === "cc" ? "Contact Center lead" : null,
     insurance: ins,
     editPlan: ins,

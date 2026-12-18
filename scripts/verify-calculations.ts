@@ -22,9 +22,14 @@ import { simulateExecution } from "../src/domain/engine/execution";
 import { ALERT_LABEL, GROUP_LABEL } from "../src/domain/constants";
 import { ILC_ROLE_NAMES, roleFromDataverseRoles } from "../src/domain/securityRoles";
 import { permsFor } from "../src/domain/permissions";
-import { buildSnapshotModel, detailCut, detailTotals, detailValues, filterDetails, latestLoad, normalizeDataDate, resolveDetails, roundingTolerance, snapshotDateOn, SOURCE_BU } from "../src/domain/engine/snapshots";
+import { buildSnapshotModel, detailCut, detailTotals, estimatePatients, detailValues, filterDetails, latestLoad, normalizeDataDate, resolveDetails, roundingTolerance, snapshotDateOn, SOURCE_BU } from "../src/domain/engine/snapshots";
 import { createTestSnapshots, TEST_SNAPSHOT_GAP_DAY, TEST_SNAPSHOT_STALE_DAY } from "../src/data/mock/testSnapshots";
 import { snapshotSetup } from "../src/data/mock/mockRepositories";
+import { actionTypeFromDataverse, actionTypeToDataverse, isGuid } from "../src/data/dataverse/actionTypeMapping";
+import { toNumber } from "../src/domain/engine/snapshots";
+import { Ilc_actiontypesilc_ownerteam } from "../src/generated/models/Ilc_actiontypesModel";
+import { TEAMS } from "../src/domain/constants";
+import { baseSetup as seedSetupForTypes } from "../src/data/mock/seedSetup";
 import { DIM, iso } from "../src/domain/calendar";
 
 let failed = 0;
@@ -192,6 +197,32 @@ check("ICU average example: 1,020,000 ÷ 150 nights = 6,800", near(calculateIcuA
       const { model, info } = buildSnapshotModel(summary, sset);
       check("Snapshots: the older copy of the reloaded day is ignored", info.duplicates === 1, `${info.duplicates}`);
       check("Snapshot setup: Bupa is the only account, with rules for Bupa only", sset.accounts.map((a) => a.name).join() === "Bupa" && sset.rules.every((r) => r.accountId === "acc-bupa"));
+      // Numbers from the host: Dataverse decimal and whole-number columns may arrive as text.
+      check("Snapshots: numbers read whether Dataverse sends them as numbers or as text",
+        toNumber(1091943) === 1091943 && toNumber("1091943.00") === 1091943 && toNumber("1,091,943") === 1091943 && toNumber(" 795 ") === 795 &&
+        toNumber(null) === 0 && toNumber("abc") === 0 && toNumber("") === 0 && toNumber(NaN) === 0);
+
+      // Action types: the prototype's types survive a round trip through the Dataverse columns.
+      {
+        const proto = seedSetupForTypes().actionTypes;
+        const back = proto.map((t, i) => {
+          const { record, dropped } = actionTypeToDataverse(t);
+          const row = { ilc_actiontypeid: "00000000-0000-0000-0000-00000000000" + i, ...record, ilc_levels: record.ilc_levels.join(",") };
+          return { t, r: actionTypeFromDataverse(row), dropped };
+        });
+        const same = back.every(({ t, r, dropped }) => r.name === t.name && r.owner === t.owner && r.direction === t.direction && r.dueDays === t.dueDays && r.active === t.active && r.segment === t.segment &&
+          [...r.scope].sort().join() === t.scope.filter((k) => !dropped.includes(k)).sort().join());
+        check("Action types: the 7 prototype types map to Dataverse and back (name, owner, direction, levels, due days, active, segment)", proto.length === 7 && same,
+          JSON.stringify(back.filter(({ t, r }) => r.name !== t.name || r.owner !== t.owner).map(({ t }) => t.name)));
+        check("Action types: Service is the only level Dataverse cannot hold yet", back.every(({ t, dropped }) => dropped.every((k) => k === "svc") && (t.scope.includes("svc") ? dropped.length === 1 : dropped.length === 0)));
+        check("Action owners = the Dataverse Owner Team choices", TEAMS.join("|") === Object.values(Ilc_actiontypesilc_ownerteam).join("|") && proto.every((t) => TEAMS.includes(t.owner)), TEAMS.join("|"));
+        let threw = false;
+        try { actionTypeToDataverse({ ...proto[0], owner: "Nobody" }); } catch { threw = true; }
+        check("Action types: an owner team that is not a Dataverse choice is refused", threw);
+        const read = actionTypeFromDataverse({ ilc_actiontypeid: "x", ilc_name: " Review ", ilc_ownerteam: "100000005", ilc_direction: 100000002, ilc_levels: [100000000, 100000002], ilc_defaultduedays: "4", ilc_active: false });
+        check("Action types: Dataverse values read as numbers or text", read.name === "Review" && read.owner === "Management" && read.direction === "Both" && read.scope.join() === "doc" && read.dueDays === 4 && read.active === false);
+        check("Action types: a new type is created, an existing one updated", !isGuid("AT-08") && isGuid("f92cce14-87fa-f111-a2cd-00224882d001"));
+      }
       check("Snapshots test copy: only Bupa rows", summary.every((r) => r.contractor === "Bupa") && summary.length > 0);
       check("Snapshots: no snapshot on the gap day", !info.snapshotDays.includes(TEST_SNAPSHOT_GAP_DAY) && info.maxDay === feed.maxDay, `max ${info.maxDay}`);
       check("Snapshots: every contractor and department mapped", info.unmapped.length === 0 && info.unsupported.length === 0, JSON.stringify(info.unmapped.map((u) => u.code)));
@@ -230,7 +261,12 @@ check("ICU average example: 1,020,000 ÷ 150 nights = 6,800", near(calculateIcuA
       check("Details: no snapshot on the gap day → no detail rows", (await snapRepo.loadDetails(iso(TEST_SNAPSHOT_GAP_DAY))).length === 0);
       const bySpec = detailCut(bl, "spec", brule.limit);
       check("Details: specialty cut charges sum to the total", Math.abs(bySpec.reduce((a, r) => a + r.charge, 0) - dt.charge) < 0.01);
-      check("Details: multi-row groups give no average or status", bySpec.filter((r) => r.rows > 1).every((r) => !r.exact && r.avg === null && r.contribution === null));
+      check("Details: multi-row groups use the estimated patients for average and over/under", bySpec.filter((r) => r.rows > 1).every((r) => !r.exact && r.est > 0 && r.est <= r.n && near(r.avg, r.charge / r.est) && near(r.contribution, r.charge - brule.limit * r.est, 0.01)));
+      {
+        const ln = (vt: "E" | "R", doc: string, svc: string, n: number) => ({ ...bl[0], vt, spec: "S", doc, svc, n, charge: 10 });
+        const x = [ln("E", "A", "Examination", 10), ln("E", "A", "Blood count", 4), ln("E", "B", "Examination", 6), ln("E", "B", "Cannula", 6), ln("R", "A", "Examination", 3)];
+        check("Details: patients estimated per doctor (most-patients service), doctors and departments added up", estimatePatients(x) === 19 && detailCut(x, "spec", 100)[0].est === 19 && detailCut(x, "spec", 100)[0].n === 29);
+      }
       const bySvc = detailCut(filterDetails(bl, { spec: bySpec[0].v, doc: detailValues(filterDetails(bl, { spec: bySpec[0].v }), "doc")[0] }), "svc", brule.limit);
       const one = bySvc.find((r) => r.exact && r.n > 0);
       check("Details: single-row group average = charge ÷ unique patients", !!one && near(one.avg, one.charge / one.n) && near(one.contribution, one.charge - brule.limit * one.n, 0.01));

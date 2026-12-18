@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { fmtDay, iso } from "../../../domain/calendar";
-import { ACTION_STATUSES, CAMPAIGN_SEGMENTS, FIELD, GROUP_LABEL, valName } from "../../../domain/constants";
+import { ACTION_STATUSES, CAMPAIGN_SEGMENTS, FIELD, GROUP_LABEL, OPD_TEAM, ownedBy, valName } from "../../../domain/constants";
 import { pathText } from "../../../domain/engine/drill";
 import type { Action, ActionStatus, LimitGroup, Scope, ScopeField } from "../../../domain/types";
 import { useData } from "../../../state/AppStore";
@@ -11,7 +11,7 @@ export function ActionForm({ pre, onClose }: { pre: Partial<Action> & { level?: 
   const accountId = pre.accountId || c.sel.accountId, buId = pre.buId || c.sel.buId, group: LimitGroup = pre.group || c.sel.group;
   const keys = Object.keys(pre.scope || {}).filter((k) => (pre.scope as Scope)[k as ScopeField] !== undefined) as ScopeField[];
   const types = c.data.setup.actionTypes.filter((t) => t.active && keys.every((k) => t.scope.includes(k)));
-  const guess = types.find((t) => (!keys.includes("doc") || t.owner === "OPD Coordinators") && (!pre.direction || t.direction === pre.direction || t.direction === "Both")) || types[0];
+  const guess = types.find((t) => (!keys.includes("doc") || ownedBy(t.owner, OPD_TEAM)) && (!pre.direction || t.direction === pre.direction || t.direction === "Both")) || types[0];
   const [f, setF] = useState(() => ({ type: guess ? guess.id : "", scope: (pre.scope || {}) as Scope, direction: (guess && guess.direction !== "Both" ? guess.direction : pre.direction || "") as Action["direction"], segment: CAMPAIGN_SEGMENTS[0], assigned: "", due: guess ? iso(c.asof + guess.dueDays) : iso(c.asof) }));
   const [errs, setErrs] = useState<string[]>([]);
   const t = types.find((q) => q.id === f.type);

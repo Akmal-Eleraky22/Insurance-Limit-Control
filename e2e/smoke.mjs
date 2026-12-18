@@ -485,6 +485,14 @@ const asofNow = await page.locator('select[aria-label="As of"]').inputValue();
 ok("Snapshots: drill-down reads the details of the as-of DataDate", (await page.locator("[data-snapshot-date]").getAttribute("data-snapshot-date")).endsWith("-" + asofNow.padStart(2, "0")));
 ok("Snapshots: drill-down has Outpatient and ER cards", await page.locator('[data-vt="E"]').count() === 1 && await page.locator('[data-vt="R"]').count() === 1);
 ok("Snapshots: drill-down has rows", (await page.locator('[data-source="snapshot"] tbody tr').count()) > 0);
+{
+  const cells = await page.locator('[data-source="snapshot"] tbody td[data-patients]').allInnerTexts();
+  ok("Snapshots: every drill-down row shows a patient count (grouped rows: estimate, marked ≈)", cells.length > 0 && cells.every((x) => /\d/.test(x) && !x.includes("—")), cells.slice(0, 5).join(" | "));
+  ok("Snapshots: grouped rows are marked as an estimate", (await page.locator('[data-source="snapshot"] tbody td[data-patients="estimate"]').count()) > 0 && cells.some((x) => x.includes("≈")));
+  const st = await page.locator('[data-source="snapshot"] tbody tr[data-exact="0"] td:nth-child(2)').allInnerTexts();
+  ok("Snapshots: grouped rows get a status", st.length > 0 && st.every((x) => x.trim() && x.trim() !== "—"), st.slice(0, 5).join(" | "));
+  ok("Snapshots: the estimate is checked against the summary", (await page.locator("[data-estimate-check]").count()) === 1);
+}
 await bad("SQL snapshots · Drill-down");
 await page.locator('select[aria-label="As of"]').selectOption("7");
 await page.waitForTimeout(500);

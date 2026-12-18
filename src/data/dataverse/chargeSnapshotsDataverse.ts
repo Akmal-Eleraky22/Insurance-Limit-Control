@@ -15,7 +15,7 @@
 import { Ilc_chargeperuniquepatientdetailsesService } from "../../generated/services/Ilc_chargeperuniquepatientdetailsesService";
 import { Ilc_chargeperuniquepatientsService } from "../../generated/services/Ilc_chargeperuniquepatientsService";
 import type { IGetAllOptions } from "../../generated/models/CommonModels";
-import { normalizeDataDate } from "../../domain/engine/snapshots";
+import { normalizeDataDate, toNumber } from "../../domain/engine/snapshots";
 import type { SnapshotDetailRow, SnapshotSummaryRow } from "../../domain/types";
 import type { ChargeSnapshotRepository } from "../repositories";
 
@@ -39,7 +39,8 @@ async function readAll<T>(what: string, get: (o: IGetAllOptions) => Promise<Page
 const addDays = (d: string, n: number) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 /** Rows whose DataDate falls on `from`..`to` once normalised (±12 h around UTC midnight). */
 const dateFilter = (from: string, to: string) => `statecode eq 0 and ilc_datadate ge ${addDays(from, -1)}T12:00:00Z and ilc_datadate lt ${to}T12:00:00Z`;
-const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+/** Numbers can arrive as text from the host (see toNumber). */
+const num = toNumber;
 const text = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
 
 export class DataverseChargeSnapshotRepository implements ChargeSnapshotRepository {

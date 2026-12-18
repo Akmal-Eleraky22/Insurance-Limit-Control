@@ -11,13 +11,18 @@
 export type SourceKind = "mock" | "dataverse";
 
 export const DATA_SOURCES: Record<
-  "businessUnits" | "setup" | "dotcareFeed" | "chargeSnapshots" | "operations" | "planning",
+  "businessUnits" | "setup" | "actionTypes" | "dotcareFeed" | "chargeSnapshots" | "operations" | "planning",
   SourceKind
 > = {
   /** Existing standard table `businessunit`. Generated service: src/generated/services/BusinessunitsService.ts */
   businessUnits: "mock",
   /** Insurance Limit Control tables still being created (limit rules, accounts, mappings, alert subscriptions, ...). */
   setup: "mock",
+  /**
+   * Action types: Dataverse table ilc_actiontype, read and written by Settings › Action types. Like the snapshots,
+   * only for the "SQL snapshots" data set inside the Power Apps host; the demo data sets keep the prototype's types.
+   */
+  actionTypes: "dataverse",
   /** Read-only Dotcare feed (patients, visits, charges, night stays, appointments). */
   dotcareFeed: "mock",
   /**

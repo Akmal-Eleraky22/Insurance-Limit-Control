@@ -4,6 +4,7 @@
  */
 import { useMemo, useState, type ReactNode } from "react";
 import { FIELD, GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, TEAMS } from "../../../domain/constants";
+import { SERVICE_LEVEL_MISSING } from "../../../data/dataverse/actionTypeMapping";
 import { overlap } from "../../../domain/engine/limits";
 import { codeRegistry, validateDotcareCode } from "../../../domain/engine/mapping";
 import type { Account, ActionType, ActivityEvent, BuMapping, CareUnit, DepartmentMapping, DotcareCodeType, GeneralSettings, LimitGroup, LimitRule, ScopeField, ThresholdDefaults } from "../../../domain/types";
@@ -39,7 +40,11 @@ export function SetupForm(p: ShellProps) {
     if (e.length) return setErrs(e);
     const event: ActivityEvent = p.event ?? (p.table === "Limit rule" ? "Rule changed" : "Setting changed");
     const changes: LogChange[] = ch.map((x) => ({ event, recordType: p.table, record: p.record, field: x.field, old: x.old, new: x.new }));
-    if (await c.saveSetup(p.ops(), changes, p.okMsg)) p.onClose();
+    try {
+      if (await c.saveSetup(p.ops(), changes, p.okMsg)) p.onClose();
+    } catch (err) {
+      setErrs([err instanceof Error ? err.message : String(err)]);
+    }
   };
   return (
     <Modal title={p.title} icon="settings" onClose={p.onClose} status="Changes go to the Activity log" foot={<Button kind="primary" onClick={save}>{p.saveLabel || "Save"}</Button>}>
@@ -179,14 +184,14 @@ export function TypeForm({ rec, onClose }: { rec?: ActionType; onClose: () => vo
   const c = useData();
   const [f, setF] = useState<ActionType>(rec || { id: nextId(c.data.setup.actionTypes, "AT-"), name: "", owner: TEAMS[0], scope: ["spec"], direction: "Both", dueDays: 3, segment: false, active: true });
   return (
-    <SetupForm title={rec ? "Edit action type" : "Add action type"} table="Action type" record={f.name || "New type"} labels={{ name: "Name", owner: "Owner team", scope: "Scope fields", direction: "Direction", dueDays: "Default due days", active: "Active" }} old={rec} next={f} onClose={onClose}
+    <SetupForm title={rec ? "Edit action type" : "Add action type"} table="Action type" warn={c.actionTypesLive && SERVICE_LEVEL_MISSING ? "Saved to Dataverse (Action Type). Service cannot be chosen yet: the Levels column in Dataverse has no Service choice." : undefined} record={f.name || "New type"} labels={{ name: "Name", owner: "Owner team", scope: "Scope fields", direction: "Direction", dueDays: "Default due days", active: "Active" }} old={rec} next={f} onClose={onClose}
       validate={() => [!f.name.trim() && "Enter a name.", !(Number.isInteger(f.dueDays) && f.dueDays >= 0) && "Default due days must be a whole number of 0 or more."]} ops={() => [{ kind: "upsert", collection: "actionTypes", record: { ...f, name: f.name.trim() } }]}>
       <TextInput wide label="Name" value={f.name} onChange={(v) => setF({ ...f, name: v })} />
       <Select label="Owner team" value={f.owner} onChange={(v) => setF({ ...f, owner: v })} options={TEAMS} />
       <Select label="Direction allowed" value={f.direction} onChange={(v) => setF({ ...f, direction: v as ActionType["direction"] })} options={["Both", "Increase", "Decrease"]} />
       <NumberInput label="Default due days" value={f.dueDays} onChange={(v) => setF({ ...f, dueDays: n0(v) })} />
       <Select label="Active" value={yn(f.active)} onChange={(v) => setF({ ...f, active: v === "Yes" })} options={["Yes", "No"]} />
-      <Field wide label="Scope fields allowed"><div className="checks">{(["spec", "dx", "doc", "svc"] as ScopeField[]).map((k) => <label key={k} className="check"><input type="checkbox" checked={f.scope.includes(k)} onChange={(e) => setF({ ...f, scope: (["spec", "dx", "doc", "svc"] as ScopeField[]).filter((q) => (q === k ? e.target.checked : f.scope.includes(q))) })} />{FIELD[k]}</label>)}</div></Field>
+      <Field wide label="Scope fields allowed"><div className="checks">{(["spec", "dx", "doc", "svc"] as ScopeField[]).filter((k) => !(k === "svc" && c.actionTypesLive && SERVICE_LEVEL_MISSING)).map((k) => <label key={k} className="check"><input type="checkbox" checked={f.scope.includes(k)} onChange={(e) => setF({ ...f, scope: (["spec", "dx", "doc", "svc"] as ScopeField[]).filter((q) => (q === k ? e.target.checked : f.scope.includes(q))) })} />{FIELD[k]}</label>)}</div></Field>
     </SetupForm>
   );
 }

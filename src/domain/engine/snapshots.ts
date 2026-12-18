@@ -38,6 +38,20 @@ export const serviceValue = (id: string) => `SV-${id}`;
  * shifted by the time-zone offset (for example 2026-12-15T21:00:00Z for 16 Dec in KSA). Rounding to the nearest
  * UTC midnight gives the intended date for any offset up to ±12 hours.
  */
+/**
+ * A Dataverse number as the host returns it. Decimal and whole-number columns can arrive as numbers or as text
+ * (the generated schema types them as strings), e.g. 1091943, "1091943.00" or "1,091,943". Anything else is 0.
+ */
+export function toNumber(v: unknown): number {
+  if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+  if (typeof v === "string") {
+    const t = v.trim().replace(/,/g, "");
+    if (!t || !/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(t)) return 0;
+    return Number(t);
+  }
+  return 0;
+}
+
 export function normalizeDataDate(v: string | null | undefined): string | null {
   if (!v) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
@@ -271,6 +285,8 @@ export interface DetailCutRow {
   v: string;
   /** Sum of the rows' patients. Exact only when `exact` (one source row); otherwise a patient may count more than once. */
   n: number;
+  /** Patients used for average, over/under and status: `n` for one source row, otherwise estimatePatients(). */
+  est: number;
   rows: number;
   charge: number;
   exact: boolean;
@@ -280,22 +296,44 @@ export interface DetailCutRow {
   byVt: { E: number; R: number };
 }
 
-/** Group detail lines by one field. Charge adds up exactly; patients, average and over/under only for a single source row. */
+/**
+ * Estimated distinct patients of several detail rows. The source counts patients per row (doctor × service), so adding
+ * rows counts one visit many times (examination, blood count, cannula, …). Instead: per medical department, specialty
+ * and doctor take the row with the most patients (usually Examination, which every visit has), then add the doctors up.
+ * On the real 17 Dec snapshot this gives 864 for the 795 patients of the summary; the plain sum gives 6,375.
+ */
+export function estimatePatients(lines: DetailLine[]): number {
+  const best = new Map<string, number>();
+  lines.forEach((l) => {
+    const k = l.vt + "|" + l.spec + "|" + l.doc;
+    best.set(k, Math.max(best.get(k) || 0, l.n));
+  });
+  let n = 0;
+  best.forEach((v) => (n += v));
+  return n;
+}
+
+/**
+ * Group detail lines by one field. Charge adds up exactly. Patients are exact for one source row and estimated
+ * (estimatePatients) for a group of rows; average and over/under use that number.
+ */
 export function detailCut(lines: DetailLine[], field: ScopeField, L: number): DetailCutRow[] {
-  const g = new Map<string, { n: number; rows: number; charge: number; byVt: { E: number; R: number } }>();
+  const g = new Map<string, { n: number; rows: number; charge: number; byVt: { E: number; R: number }; lines: DetailLine[] }>();
   lines.forEach((l) => {
     const v = fieldOf(l, field);
-    const r = g.get(v) || { n: 0, rows: 0, charge: 0, byVt: { E: 0, R: 0 } };
+    const r = g.get(v) || { n: 0, rows: 0, charge: 0, byVt: { E: 0, R: 0 }, lines: [] };
     r.n += l.n;
     r.rows++;
     r.charge += l.charge;
     r.byVt[l.vt === "R" ? "R" : "E"] += l.charge;
+    r.lines.push(l);
     g.set(v, r);
   });
   const total = lines.reduce((a, l) => a + l.charge, 0);
   return [...g.entries()].map(([v, r]) => {
     const exact = r.rows === 1;
-    return { v, n: r.n, rows: r.rows, charge: r.charge, exact, avg: exact && r.n > 0 ? r.charge / r.n : null, contribution: exact ? r.charge - L * r.n : null, share: total ? r.charge / total : null, byVt: r.byVt };
+    const est = exact ? r.n : estimatePatients(r.lines);
+    return { v, n: r.n, est, rows: r.rows, charge: r.charge, exact, avg: est > 0 ? r.charge / est : null, contribution: r.charge - L * est, share: total ? r.charge / total : null, byVt: r.byVt };
   }).sort((a, b) => b.charge - a.charge || (a.v < b.v ? -1 : 1));
 }
 

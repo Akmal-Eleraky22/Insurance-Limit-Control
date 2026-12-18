@@ -1,7 +1,7 @@
 /**
  * Repository factory: picks mock or Dataverse per repository from src/config/dataSources.ts.
- * Connected today: Business Unit (optional switch) and the SQL snapshot tables (Charge Per Unique Patient and
- * its details) for the "SQL snapshots" data set inside the Power Apps host. Insurance Limit Control settings
+ * Connected today: Business Unit (optional switch), and for the "SQL snapshots" data set inside the Power Apps host
+ * the SQL snapshot tables (Charge Per Unique Patient and its details) and Action Type (Settings › Action types). Insurance Limit Control settings
  * and operational tables are still on mock; switching them early throws a clear error.
  *
  * The signed-in user and their role: with ENFORCE_DATAVERSE_ROLES (src/config/security.ts) on, inside the Power Apps
@@ -11,7 +11,9 @@
 import { DATA_SOURCES } from "../config/dataSources";
 import { inPowerAppsHost } from "../config/host";
 import { ENFORCE_DATAVERSE_ROLES } from "../config/security";
-import type { CurrentUser, Repositories, UserRepository } from "./repositories";
+import type { ActionType } from "../domain/types";
+import type { CurrentUser, Repositories, SetupRepository, UserRepository } from "./repositories";
+import { DataverseActionTypeRepository } from "./dataverse/actionTypesDataverse";
 import { DataverseChargeSnapshotRepository } from "./dataverse/chargeSnapshotsDataverse";
 import { DataverseReferenceRepository } from "./dataverse/referenceDataverse";
 import { DataverseUserRepository } from "./dataverse/userDataverse";
@@ -24,6 +26,20 @@ export const liveSnapshots = () => DATA_SOURCES.chargeSnapshots === "dataverse" 
 
 /** The data set the app opens on: the SQL snapshots when they are live, otherwise the demo month. */
 export const defaultScenario = (): ScenarioDef => SCENARIOS.find((s) => s.id === (liveSnapshots() ? "snap" : "demo")) || SCENARIOS[0];
+
+/** True when Settings › Action types reads and writes the Dataverse table (real data set, in the host). */
+export const liveActionTypes = (scenarioId: string) => DATA_SOURCES.actionTypes === "dataverse" && scenarioId === "snap" && inPowerAppsHost();
+
+/** The setup of a data set, with its action types from Dataverse instead of the prototype's. */
+function withDataverseActionTypes(base: SetupRepository): SetupRepository {
+  const types = new DataverseActionTypeRepository();
+  return {
+    ...base,
+    load: async () => ({ ...(await base.load()), actionTypes: await types.list() }),
+    upsert: (collection, record) => (collection === "actionTypes" ? types.save(record as ActionType) : base.upsert(collection, record)),
+    remove: (collection, id) => (collection === "actionTypes" ? types.remove(id) : base.remove(collection, id)),
+  };
+}
 
 /** True when the app role comes from the signed-in user's Dataverse security roles. */
 export const rolesEnforced = () => ENFORCE_DATAVERSE_ROLES && inPowerAppsHost();
@@ -52,6 +68,7 @@ export function createRepositories(scenario: ScenarioDef): Repositories {
       DATA_SOURCES.businessUnits === "dataverse"
         ? new DataverseReferenceRepository(() => mock.reference.listPeople())
         : mock.reference,
+    setup: liveActionTypes(scenario.id) ? withDataverseActionTypes(mock.setup) : mock.setup,
     snapshots: scenario.id === "snap" && liveSnapshots() ? new DataverseChargeSnapshotRepository() : mock.snapshots,
     user: rolesEnforced() ? dataverseUser : mock.user,
   };

@@ -5,10 +5,10 @@
  * All calculations come from src/domain/engine; nothing is computed ad hoc in screens.
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { createRepositories, defaultScenario, SCENARIOS, type Repositories, type ScenarioDef } from "../data";
+import { createRepositories, defaultScenario, liveActionTypes, SCENARIOS, type Repositories, type ScenarioDef } from "../data";
 import type { SetupCollection, SetupSingleton } from "../data/repositories";
 import { DIM, iso, isoToDay } from "../domain/calendar";
-import { GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, registerValueNames, TEAM_AUDIENCE, valName } from "../domain/constants";
+import { GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, registerValueNames, TEAM_AUDIENCE, valName, CC_TEAM } from "../domain/constants";
 import { alertMessages, alertRaisedEntries, operationalAlerts, sortAlerts, subscriptionAlerts } from "../domain/engine/alerts";
 import { fieldValue, level, pathText } from "../domain/engine/drill";
 import { simulateExecution, type ExecutionResult } from "../domain/engine/execution";
@@ -457,7 +457,7 @@ function useAppState() {
     await data.repos.operations.addNotification({
       id: "N-" + id, day: asof, time: "", kind: "task", channel: "Task", audience: TEAM_AUDIENCE[a.owner] || "Insurance team", buId: a.buId,
       title: `Action ${id} assigned: ${a.type}`,
-      body: `${where}${pathText(a.scope, valName) && a.owner !== "Contact Center" ? ", " + pathText(a.scope, valName) : ""}. ${a.direction || "No direction"}. Due ${a.due}. Clinically necessary care is never delayed or reduced for financial reasons.`,
+      body: `${where}${pathText(a.scope, valName) && a.owner !== CC_TEAM ? ", " + pathText(a.scope, valName) : ""}. ${a.direction || "No direction"}. Due ${a.due}. Clinically necessary care is never delayed or reduced for financial reasons.`,
     });
     await logActivity(data, [{ event: "Action created", recordType: "Action", record: id, field: "Owner", old: "", new: a.owner, note: `${a.type}${a.alertId ? " · from " + a.alertId : ""}` }]);
     await reloadOps(data);
@@ -605,6 +605,8 @@ function useAppState() {
      * patient-nights, which the snapshots do not have). Shown as "No data source yet", never as Not enough data.
      */
     noSource: (g: LimitGroup | "All") => snapMode && g !== "All" && GROUP_UNIT[g] === "night",
+    /** Settings › Action types reads and writes the Dataverse table Action Type. */
+    actionTypesLive: liveActionTypes(scenario.id),
     snap: snapModel?.info || null, snapKind: data?.snap?.kind || null,
     /** Snapshot details of the selected rule for the as-of day (`all`: every account and group). */
     detail: { date: detailRows?.date || null, wanted: detailDate, loading: detailState.loading, error: detailState.error, lines: detailLines, all: details?.lines || [], duplicates: details?.duplicates || 0 },

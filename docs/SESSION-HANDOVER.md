@@ -14,7 +14,17 @@ A Power Apps **Code App** (React 18, Vite 5, TypeScript strict, single-file buil
   - Charge Per Unique Patient Details `ilc_chargeperuniquepatientdetails`
   - Business Unit `businessunit`
   - User `systemuser` and Team `team` (for security roles)
-- **Still mock:** accounts, limit rules, subscriptions and the other setup data.
+- **Data sources added but not read yet** (18 Dec; generated services in `src/generated`, status "generated" in `dataverseTables.ts`):
+  - Account `account`;
+  - Limit Rule `ilc_limitrule`, Alert subscription `ilc_alertsubscription`, Subscription recipient `ilc_subscriptionrecipient`, Department group `ilc_departmentgroup`;
+  - System settings `ilc_generalsetting`, Action type `ilc_actiontype`, Alert `ilc_alert`, Action `ilc_action`, Activity log `ilc_changelog`, Daily result `ilc_dailystatus`.
+
+  After a column change in Dataverse, run `npx pa app refresh data-source`. `cr301_account` is not added: the choice between it and the standard Account is still open.
+- **Action types read and written in Dataverse** (18 Dec). On the SQL snapshots data set inside the host, Settings › Action types lists, adds and edits rows of Action Type `ilc_actiontype` (`src/data/dataverse/actionTypesDataverse.ts`; column mapping in `actionTypeMapping.ts`). The demo data sets keep the prototype's 7 types.
+  - The action owner teams are the Dataverse Owner Team choices (`TEAMS` reads them from the generated model).
+  - Service can't be saved as a level yet, because Action Type › Levels has no Service choice. The SQL data drills by Service, so adding it is on the approval list. Once it is added and the data source refreshed, no code change is needed.
+- **Snapshot numbers:** the generated schema types Decimal and Whole number columns as text, so the reader accepts numbers sent as text (`toNumber`, `snapshots.ts`). Before this, such values would have been read as 0.
+- **Still mock in the screens:** accounts, limit rules, subscriptions and the other setup data.
 - **No invented names:** do not invent logical names for tables that are still being created.
 
 **GitHub:** https://github.com/MaryamEzat/Insurance-Limit-Control, branch `main`.
@@ -102,6 +112,7 @@ cf and nf come from the last 7 days (the default) or from the month-to-date run 
   - 2 summary rows: Bupa · OPD & ER, 16 and 17 Dec. They are identical; this is still open with the DB team.
   - 2 × 2,971 detail rows; every value maps.
   - Details total 1,091,978 against a summary of 1,091,943; the difference is rounding.
+- **Drill-down patients on grouped rows are estimated** (`estimatePatients`, `snapshots.ts`). SQL counts patients per doctor × service row, so adding rows counts one visit many times: 6,375 against 795 real patients on 17 Dec. The estimate takes, per department, specialty and doctor, the row with the most patients (usually Examination) and adds the doctors up: 864 against 795. Grouped rows show ≈ patients, average, over/under and status; a line under the table compares the estimate with the summary. Exact counts per doctor or specialty would need SQL to send them (DB-team question).
 - **Real data stays out of the repository.** Checks on it were done in a temporary folder only.
 
 ## Security roles (18 Dec)

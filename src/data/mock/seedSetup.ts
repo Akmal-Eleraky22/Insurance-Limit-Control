@@ -73,13 +73,13 @@ export function baseSetup(): Setup {
     subscriptions,
     actionTypes: (
       [
-        ["Decrease campaign volume", "CRM Campaigns", ["spec", "dx"], "Decrease", 2],
-        ["Increase campaign volume", "CRM Campaigns", ["spec", "dx"], "Increase", 2],
-        ["Defer clinically flexible repeat bookings to next month", "Contact Center", ["spec"], "Decrease", 1],
-        ["Reschedule listed appointments", "Contact Center", ["spec"], "Decrease", 1],
+        ["Decrease campaign volume", "CRM Campaign Manager", ["spec", "dx"], "Decrease", 2],
+        ["Increase campaign volume", "CRM Campaign Manager", ["spec", "dx"], "Increase", 2],
+        ["Defer clinically flexible repeat bookings to next month", "Contact Center lead", ["spec"], "Decrease", 1],
+        ["Reschedule listed appointments", "Contact Center lead", ["spec"], "Decrease", 1],
         ["Doctor ordering review", "OPD Coordinators", ["spec", "doc", "dx", "svc"], "Decrease", 3],
-        ["Service mix review", "Insurance", ["spec", "doc", "dx", "svc"], "Both", 5],
-        ["Other", "Insurance", ["spec", "doc", "dx", "svc"], "Both", 3],
+        ["Service mix review", "Insurance team", ["spec", "doc", "dx", "svc"], "Both", 5],
+        ["Other", "Insurance team", ["spec", "doc", "dx", "svc"], "Both", 3],
       ] as const
     ).map((a, i) => ({ id: "AT-" + pad(i + 1), name: a[0], owner: a[1], scope: [...a[2]], direction: a[3], dueDays: a[4], segment: a[0] === "Increase campaign volume", active: true })),
     general: {

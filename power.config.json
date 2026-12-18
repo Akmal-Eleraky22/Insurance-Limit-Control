@@ -38,6 +38,61 @@
           "entitySetName": "teams",
           "logicalName": "team",
           "isHidden": false
+        },
+        "accounts": {
+          "entitySetName": "accounts",
+          "logicalName": "account",
+          "isHidden": false
+        },
+        "limitrules": {
+          "entitySetName": "ilc_limitrules",
+          "logicalName": "ilc_limitrule",
+          "isHidden": false
+        },
+        "alertsubscriptions": {
+          "entitySetName": "ilc_alertsubscriptions",
+          "logicalName": "ilc_alertsubscription",
+          "isHidden": false
+        },
+        "subscriptionrecipients": {
+          "entitySetName": "ilc_subscriptionrecipients",
+          "logicalName": "ilc_subscriptionrecipient",
+          "isHidden": false
+        },
+        "departmentgroups": {
+          "entitySetName": "ilc_departmentgroups",
+          "logicalName": "ilc_departmentgroup",
+          "isHidden": false
+        },
+        "systemsettings": {
+          "entitySetName": "ilc_generalsettings",
+          "logicalName": "ilc_generalsetting",
+          "isHidden": false
+        },
+        "actiontypes": {
+          "entitySetName": "ilc_actiontypes",
+          "logicalName": "ilc_actiontype",
+          "isHidden": false
+        },
+        "alerts": {
+          "entitySetName": "ilc_alerts",
+          "logicalName": "ilc_alert",
+          "isHidden": false
+        },
+        "actions": {
+          "entitySetName": "ilc_actions",
+          "logicalName": "ilc_action",
+          "isHidden": false
+        },
+        "activitylogs": {
+          "entitySetName": "ilc_changelogs",
+          "logicalName": "ilc_changelog",
+          "isHidden": false
+        },
+        "dailyresults": {
+          "entitySetName": "ilc_dailystatuses",
+          "logicalName": "ilc_dailystatus",
+          "isHidden": false
         }
       },
       "environmentVariableName": ""

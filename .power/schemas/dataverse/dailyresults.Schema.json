@@ -1,0 +1,607 @@
+{
+  "name": "ilc_dailystatus",
+  "title": "Daily results",
+  "schema": {
+    "type": "array",
+    "items": {
+      "type": "object",
+      "x-ms-dataverse-entity": true,
+      "x-ms-dataverse-entityset": "ilc_dailystatuses",
+      "x-ms-dataverse-primary-id": "ilc_dailystatusid",
+      "x-ms-dataverse-primary-name": "ilc_dailystatusname",
+      "properties": {
+        "createdby": {
+          "type": "string",
+          "title": "Created By",
+          "x-ms-dataverse-attribute": "createdby",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "CreatedBy",
+          "x-ms-read-only": true
+        },
+        "createdbyname": {
+          "type": "string",
+          "title": "createdbyname",
+          "x-ms-dataverse-attribute": "createdbyname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "CreatedByName",
+          "x-ms-read-only": true,
+          "maxLength": 100
+        },
+        "createdbyyominame": {
+          "type": "string",
+          "title": "createdbyyominame",
+          "x-ms-dataverse-attribute": "createdbyyominame",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "CreatedByYomiName",
+          "x-ms-read-only": true,
+          "required": true,
+          "maxLength": 100
+        },
+        "createdon": {
+          "type": "string",
+          "title": "Created On",
+          "x-ms-dataverse-attribute": "createdon",
+          "x-ms-dataverse-type": "DateTimeType",
+          "x-ms-schema-name": "CreatedOn",
+          "x-ms-read-only": true
+        },
+        "createdonbehalfby": {
+          "type": "string",
+          "title": "Created By (Delegate)",
+          "x-ms-dataverse-attribute": "createdonbehalfby",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "CreatedOnBehalfBy",
+          "x-ms-read-only": true
+        },
+        "createdonbehalfbyname": {
+          "type": "string",
+          "title": "createdonbehalfbyname",
+          "x-ms-dataverse-attribute": "createdonbehalfbyname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "CreatedOnBehalfByName",
+          "x-ms-read-only": true,
+          "maxLength": 100
+        },
+        "createdonbehalfbyyominame": {
+          "type": "string",
+          "title": "createdonbehalfbyyominame",
+          "x-ms-dataverse-attribute": "createdonbehalfbyyominame",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "CreatedOnBehalfByYomiName",
+          "x-ms-read-only": true,
+          "required": true,
+          "maxLength": 100
+        },
+        "exchangerate": {
+          "type": "string",
+          "title": "Exchange Rate",
+          "x-ms-dataverse-attribute": "exchangerate",
+          "x-ms-dataverse-type": "DecimalType",
+          "x-ms-schema-name": "ExchangeRate",
+          "x-ms-read-only": true
+        },
+        "ilc_average": {
+          "type": "string",
+          "title": "Average",
+          "x-ms-dataverse-attribute": "ilc_average",
+          "x-ms-dataverse-type": "DecimalType",
+          "x-ms-schema-name": "ilc_Average"
+        },
+        "ilc_charge": {
+          "type": "string",
+          "title": "Charge",
+          "x-ms-dataverse-attribute": "ilc_charge",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_Charge"
+        },
+        "ilc_charge_base": {
+          "type": "string",
+          "title": "Charge (Base)",
+          "x-ms-dataverse-attribute": "ilc_charge_base",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_charge_Base",
+          "x-ms-read-only": true
+        },
+        "ilc_dailystatusid": {
+          "type": "string",
+          "title": "Daily Status",
+          "x-ms-dataverse-attribute": "ilc_dailystatusid",
+          "x-ms-dataverse-type": "UniqueidentifierType",
+          "x-ms-schema-name": "ilc_DailyStatusId",
+          "x-ms-dataverse-primary-id": true,
+          "required": true,
+          "x-ms-keyType": "primary"
+        },
+        "ilc_dailystatusname": {
+          "type": "string",
+          "title": "Daily Status ID",
+          "x-ms-dataverse-attribute": "ilc_dailystatusname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_DailyStatusName",
+          "x-ms-dataverse-primary-name": true,
+          "maxLength": 850
+        },
+        "ilc_expectedcharge": {
+          "type": "string",
+          "title": "Expected charge",
+          "x-ms-dataverse-attribute": "ilc_expectedcharge",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_ExpectedCharge"
+        },
+        "ilc_expectedcharge_base": {
+          "type": "string",
+          "title": "Expected charge (Base)",
+          "x-ms-dataverse-attribute": "ilc_expectedcharge_base",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_expectedcharge_Base",
+          "x-ms-read-only": true
+        },
+        "ilc_expectedpatientsornightsatmonthend": {
+          "type": "string",
+          "title": "Expected patients or nights at month end",
+          "x-ms-dataverse-attribute": "ilc_expectedpatientsornightsatmonthend",
+          "x-ms-dataverse-type": "IntegerType",
+          "x-ms-schema-name": "ilc_Expectedpatientsornightsatmonthend"
+        },
+        "ilc_headroom": {
+          "type": "string",
+          "title": "Headroom",
+          "x-ms-dataverse-attribute": "ilc_headroom",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_Headroom"
+        },
+        "ilc_headroom_base": {
+          "type": "string",
+          "title": "Headroom (Base)",
+          "x-ms-dataverse-attribute": "ilc_headroom_base",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_headroom_Base",
+          "x-ms-read-only": true
+        },
+        "ilc_isrushday": {
+          "type": "string",
+          "title": "Is Rush Day",
+          "x-ms-dataverse-attribute": "ilc_isrushday",
+          "x-ms-dataverse-type": "PicklistType",
+          "x-ms-schema-name": "ilc_IsRushDay",
+          "enum": [
+            "Yes",
+            "No"
+          ],
+          "x-ms-enum-values": [
+            100000000,
+            100000001
+          ],
+          "Color": [
+            null,
+            null
+          ],
+          "x-ms-optionsetmetadataid": "1c1d6e2c-2cfa-f111-a2ce-00224882d001",
+          "x-ms-isGlobal": false,
+          "x-ms-optionsetdisplayname": "Is Rush Day",
+          "x-ms-optionSetType": "Picklist"
+        },
+        "ilc_isrushdayname": {
+          "type": "string",
+          "title": "ilc_isrushdayname",
+          "x-ms-dataverse-attribute": "ilc_isrushdayname",
+          "x-ms-dataverse-type": "VirtualType",
+          "x-ms-schema-name": "ilc_isrushdayName",
+          "x-ms-read-only": true
+        },
+        "ilc_lastrefresh": {
+          "type": "string",
+          "title": "Last Refresh",
+          "x-ms-dataverse-attribute": "ilc_lastrefresh",
+          "x-ms-dataverse-type": "DateTimeType",
+          "x-ms-schema-name": "ilc_LastRefresh"
+        },
+        "ilc_limitamount": {
+          "type": "string",
+          "title": "Limit Amount",
+          "x-ms-dataverse-attribute": "ilc_limitamount",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_LimitAmount"
+        },
+        "ilc_limitamount_base": {
+          "type": "string",
+          "title": "Limit Amount (Base)",
+          "x-ms-dataverse-attribute": "ilc_limitamount_base",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_limitamount_Base",
+          "x-ms-read-only": true
+        },
+        "ilc_limitruleid": {
+          "type": "string",
+          "title": "Limit Rule",
+          "x-ms-dataverse-attribute": "ilc_limitruleid",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "ilc_LimitRuleID",
+          "required": true
+        },
+        "ilc_limitruleidname": {
+          "type": "string",
+          "title": "ilc_limitruleidname",
+          "x-ms-dataverse-attribute": "ilc_limitruleidname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_LimitRuleIDName",
+          "x-ms-read-only": true,
+          "maxLength": 850
+        },
+        "ilc_loss": {
+          "type": "string",
+          "title": "Loss",
+          "x-ms-dataverse-attribute": "ilc_loss",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_Loss"
+        },
+        "ilc_loss_base": {
+          "type": "string",
+          "title": "Loss (Base)",
+          "x-ms-dataverse-attribute": "ilc_loss_base",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_loss_Base",
+          "x-ms-read-only": true
+        },
+        "ilc_patientsornights": {
+          "type": "string",
+          "title": "Patients Or Nights",
+          "x-ms-dataverse-attribute": "ilc_patientsornights",
+          "x-ms-dataverse-type": "IntegerType",
+          "x-ms-schema-name": "ilc_PatientsOrNights"
+        },
+        "ilc_statusdate": {
+          "type": "string",
+          "title": "Status Date",
+          "x-ms-dataverse-attribute": "ilc_statusdate",
+          "x-ms-dataverse-type": "DateTimeType",
+          "x-ms-schema-name": "ilc_StatusDate",
+          "required": true
+        },
+        "ilc_statusexpected": {
+          "type": "string",
+          "title": "Status expected",
+          "x-ms-dataverse-attribute": "ilc_statusexpected",
+          "x-ms-dataverse-type": "PicklistType",
+          "x-ms-schema-name": "ilc_StatusExpected",
+          "enum": [
+            "Not enough data",
+            "Within limit",
+            "Warning",
+            "Over limit"
+          ],
+          "x-ms-enum-values": [
+            100000000,
+            100000001,
+            100000002,
+            100000003
+          ],
+          "Color": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "x-ms-optionsetmetadataid": "4404f1b5-2bfa-f111-a2ce-00224882d001",
+          "x-ms-isGlobal": true,
+          "x-ms-optionsetdisplayname": "Status MTD",
+          "x-ms-optionSetType": "Picklist"
+        },
+        "ilc_statusexpectedname": {
+          "type": "string",
+          "title": "ilc_statusexpectedname",
+          "x-ms-dataverse-attribute": "ilc_statusexpectedname",
+          "x-ms-dataverse-type": "VirtualType",
+          "x-ms-schema-name": "ilc_statusexpectedName",
+          "x-ms-read-only": true
+        },
+        "ilc_statustodayst": {
+          "type": "string",
+          "title": "Status today",
+          "x-ms-dataverse-attribute": "ilc_statustodayst",
+          "x-ms-dataverse-type": "PicklistType",
+          "x-ms-schema-name": "ilc_Statustodayst",
+          "enum": [
+            "Not enough data",
+            "Within limit",
+            "Warning",
+            "Over limit"
+          ],
+          "x-ms-enum-values": [
+            100000000,
+            100000001,
+            100000002,
+            100000003
+          ],
+          "Color": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "x-ms-optionsetmetadataid": "4404f1b5-2bfa-f111-a2ce-00224882d001",
+          "x-ms-isGlobal": true,
+          "x-ms-optionsetdisplayname": "Status MTD",
+          "x-ms-optionSetType": "Picklist"
+        },
+        "ilc_statustodaystname": {
+          "type": "string",
+          "title": "ilc_statustodaystname",
+          "x-ms-dataverse-attribute": "ilc_statustodaystname",
+          "x-ms-dataverse-type": "VirtualType",
+          "x-ms-schema-name": "ilc_statustodaystName",
+          "x-ms-read-only": true
+        },
+        "ilc_utilizationpercent": {
+          "type": "string",
+          "title": "Utilization Percent",
+          "x-ms-dataverse-attribute": "ilc_utilizationpercent",
+          "x-ms-dataverse-type": "DecimalType",
+          "x-ms-schema-name": "ilc_UtilizationPercent"
+        },
+        "importsequencenumber": {
+          "type": "string",
+          "title": "Import Sequence Number",
+          "x-ms-dataverse-attribute": "importsequencenumber",
+          "x-ms-dataverse-type": "IntegerType",
+          "x-ms-schema-name": "ImportSequenceNumber"
+        },
+        "modifiedby": {
+          "type": "string",
+          "title": "Modified By",
+          "x-ms-dataverse-attribute": "modifiedby",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "ModifiedBy",
+          "x-ms-read-only": true
+        },
+        "modifiedbyname": {
+          "type": "string",
+          "title": "modifiedbyname",
+          "x-ms-dataverse-attribute": "modifiedbyname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ModifiedByName",
+          "x-ms-read-only": true,
+          "maxLength": 100
+        },
+        "modifiedbyyominame": {
+          "type": "string",
+          "title": "modifiedbyyominame",
+          "x-ms-dataverse-attribute": "modifiedbyyominame",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ModifiedByYomiName",
+          "x-ms-read-only": true,
+          "required": true,
+          "maxLength": 100
+        },
+        "modifiedon": {
+          "type": "string",
+          "title": "Modified On",
+          "x-ms-dataverse-attribute": "modifiedon",
+          "x-ms-dataverse-type": "DateTimeType",
+          "x-ms-schema-name": "ModifiedOn",
+          "x-ms-read-only": true
+        },
+        "modifiedonbehalfby": {
+          "type": "string",
+          "title": "Modified By (Delegate)",
+          "x-ms-dataverse-attribute": "modifiedonbehalfby",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "ModifiedOnBehalfBy",
+          "x-ms-read-only": true
+        },
+        "modifiedonbehalfbyname": {
+          "type": "string",
+          "title": "modifiedonbehalfbyname",
+          "x-ms-dataverse-attribute": "modifiedonbehalfbyname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ModifiedOnBehalfByName",
+          "x-ms-read-only": true,
+          "maxLength": 100
+        },
+        "modifiedonbehalfbyyominame": {
+          "type": "string",
+          "title": "modifiedonbehalfbyyominame",
+          "x-ms-dataverse-attribute": "modifiedonbehalfbyyominame",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ModifiedOnBehalfByYomiName",
+          "x-ms-read-only": true,
+          "required": true,
+          "maxLength": 100
+        },
+        "overriddencreatedon": {
+          "type": "string",
+          "title": "Record Created On",
+          "x-ms-dataverse-attribute": "overriddencreatedon",
+          "x-ms-dataverse-type": "DateTimeType",
+          "x-ms-schema-name": "OverriddenCreatedOn"
+        },
+        "ownerid": {
+          "type": "string",
+          "title": "Owner",
+          "x-ms-dataverse-attribute": "ownerid",
+          "x-ms-dataverse-type": "OwnerType",
+          "x-ms-schema-name": "OwnerId",
+          "required": true
+        },
+        "owneridname": {
+          "type": "string",
+          "title": "owneridname",
+          "x-ms-dataverse-attribute": "owneridname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "OwnerIdName",
+          "x-ms-read-only": true,
+          "required": true,
+          "maxLength": 100
+        },
+        "owneridtype": {
+          "type": "string",
+          "title": "owneridtype",
+          "x-ms-dataverse-attribute": "owneridtype",
+          "x-ms-dataverse-type": "EntityNameType",
+          "x-ms-schema-name": "OwnerIdType",
+          "required": true
+        },
+        "owneridyominame": {
+          "type": "string",
+          "title": "owneridyominame",
+          "x-ms-dataverse-attribute": "owneridyominame",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "OwnerIdYomiName",
+          "x-ms-read-only": true,
+          "required": true,
+          "maxLength": 100
+        },
+        "owningbusinessunit": {
+          "type": "string",
+          "title": "Owning Business Unit",
+          "x-ms-dataverse-attribute": "owningbusinessunit",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "OwningBusinessUnit",
+          "x-ms-read-only": true
+        },
+        "owningbusinessunitname": {
+          "type": "string",
+          "title": "owningbusinessunitname",
+          "x-ms-dataverse-attribute": "owningbusinessunitname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "OwningBusinessUnitName",
+          "x-ms-read-only": true,
+          "required": true,
+          "maxLength": 100
+        },
+        "owningteam": {
+          "type": "string",
+          "title": "Owning Team",
+          "x-ms-dataverse-attribute": "owningteam",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "OwningTeam",
+          "x-ms-read-only": true
+        },
+        "owninguser": {
+          "type": "string",
+          "title": "Owning User",
+          "x-ms-dataverse-attribute": "owninguser",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "OwningUser",
+          "x-ms-read-only": true
+        },
+        "statecode": {
+          "type": "string",
+          "title": "Status",
+          "x-ms-dataverse-attribute": "statecode",
+          "x-ms-dataverse-type": "StateType",
+          "x-ms-schema-name": "statecode",
+          "required": true,
+          "enum": [
+            "Active",
+            "Inactive"
+          ],
+          "x-ms-enum-values": [
+            0,
+            1
+          ],
+          "Color": [
+            null,
+            null
+          ],
+          "x-ms-optionsetmetadataid": "e5755f61-521e-4ce7-a963-5ae32eca4850",
+          "x-ms-isGlobal": false,
+          "x-ms-optionsetdisplayname": "Status",
+          "x-ms-optionSetType": "State"
+        },
+        "statecodename": {
+          "type": "string",
+          "title": "statecodename",
+          "x-ms-dataverse-attribute": "statecodename",
+          "x-ms-dataverse-type": "VirtualType",
+          "x-ms-schema-name": "statecodeName",
+          "x-ms-read-only": true
+        },
+        "statuscode": {
+          "type": "string",
+          "title": "Status Reason",
+          "x-ms-dataverse-attribute": "statuscode",
+          "x-ms-dataverse-type": "StatusType",
+          "x-ms-schema-name": "statuscode",
+          "enum": [
+            "Active",
+            "Inactive"
+          ],
+          "x-ms-enum-values": [
+            1,
+            2
+          ],
+          "Color": [
+            null,
+            null
+          ],
+          "x-ms-optionsetmetadataid": "02d43515-67ad-47e1-b2f9-b504b08cb1a3",
+          "x-ms-isGlobal": false,
+          "x-ms-optionsetdisplayname": "Status Reason",
+          "x-ms-optionSetType": "Status"
+        },
+        "statuscodename": {
+          "type": "string",
+          "title": "statuscodename",
+          "x-ms-dataverse-attribute": "statuscodename",
+          "x-ms-dataverse-type": "VirtualType",
+          "x-ms-schema-name": "statuscodeName",
+          "x-ms-read-only": true
+        },
+        "timezoneruleversionnumber": {
+          "type": "string",
+          "title": "Time Zone Rule Version Number",
+          "x-ms-dataverse-attribute": "timezoneruleversionnumber",
+          "x-ms-dataverse-type": "IntegerType",
+          "x-ms-schema-name": "TimeZoneRuleVersionNumber"
+        },
+        "transactioncurrencyid": {
+          "type": "string",
+          "title": "Currency",
+          "x-ms-dataverse-attribute": "transactioncurrencyid",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "TransactionCurrencyId"
+        },
+        "transactioncurrencyidname": {
+          "type": "string",
+          "title": "transactioncurrencyidname",
+          "x-ms-dataverse-attribute": "transactioncurrencyidname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "TransactionCurrencyIdName",
+          "x-ms-read-only": true,
+          "maxLength": 100
+        },
+        "utcconversiontimezonecode": {
+          "type": "string",
+          "title": "UTC Conversion Time Zone Code",
+          "x-ms-dataverse-attribute": "utcconversiontimezonecode",
+          "x-ms-dataverse-type": "IntegerType",
+          "x-ms-schema-name": "UTCConversionTimeZoneCode"
+        },
+        "versionnumber": {
+          "type": "string",
+          "title": "Version Number",
+          "x-ms-dataverse-attribute": "versionnumber",
+          "x-ms-dataverse-type": "BigIntType",
+          "x-ms-schema-name": "VersionNumber",
+          "x-ms-read-only": true
+        }
+      },
+      "required": [
+        "createdbyyominame",
+        "createdonbehalfbyyominame",
+        "ilc_dailystatusid",
+        "ilc_limitruleid",
+        "ilc_statusdate",
+        "modifiedbyyominame",
+        "modifiedonbehalfbyyominame",
+        "ownerid",
+        "owneridname",
+        "owneridtype",
+        "owneridyominame",
+        "owningbusinessunitname",
+        "statecode"
+      ]
+    }
+  }
+}

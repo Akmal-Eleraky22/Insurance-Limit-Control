@@ -1,3 +1,4 @@
+import { Ilc_actiontypesilc_ownerteam } from "../generated/models/Ilc_actiontypesModel";
 import type { AlertType, CountingUnit, LimitGroup, LimitStatus, RoleKey, ScopeField, SubscriptionType } from "./types";
 
 export const LIMIT_GROUPS: LimitGroup[] = ["OPD_ER", "INP", "ICU"];
@@ -52,14 +53,27 @@ export const isExpected = (t: AlertType) => t === "expectedWarning" || t === "ex
 
 export const FIELD: Record<ScopeField, string> = { spec: "Specialty", doc: "Doctor", dx: "Diagnosis", svc: "Service" };
 
-export const TEAMS = ["Insurance", "OPD Coordinators", "Contact Center", "CRM Campaigns"];
+/**
+ * Action owner teams = the choices of the Dataverse column Action Type › Owner Team (ilc_ownerteam), read from the
+ * generated model, so they follow Dataverse after  npx pa app refresh data-source.
+ */
+export const TEAMS: string[] = Object.values(Ilc_actiontypesilc_ownerteam);
 export const AUDIENCES = ["Insurance team", "OPD Coordinators of the BU", "Contact Center lead", "CRM Campaign Manager", "Management"];
+/** Who is told when an action is created for an owner team. */
 export const TEAM_AUDIENCE: Record<string, string> = {
-  Insurance: "Insurance team",
+  "Insurance team": "Insurance team",
+  "OPD Coordinators of the BU": "OPD Coordinators of the BU",
   "OPD Coordinators": "OPD Coordinators of the BU",
-  "Contact Center": "Contact Center lead",
-  "CRM Campaigns": "CRM Campaign Manager",
+  "Contact Center lead": "Contact Center lead",
+  "CRM Campaign Manager": "CRM Campaign Manager",
+  Management: "Management",
 };
+/** Owner team names the later-phase role views look for. */
+export const OPD_TEAM = "OPD Coordinators";
+export const CC_TEAM = "Contact Center lead";
+export const CRM_TEAM = "CRM Campaign Manager";
+/** An action owned by "OPD Coordinators of the BU" also belongs to the OPD Coordinators. */
+export const ownedBy = (owner: string, team: string) => owner === team || owner.startsWith(team + " ");
 /** Clinical governance: doctor-level figures only go to these audiences. */
 export const DOCTOR_LEVEL_AUDIENCES = ["Insurance team", "OPD Coordinators of the BU"];
 

@@ -89,7 +89,7 @@ function FocusRule() {
   // On snapshot data the specialties come from the details: charge adds up, patients per specialty do not (one patient can be in several rows).
   const spec = useMemo(() => {
     if (!c.rule) return [];
-    if (snap) return detailCut(c.detail.lines, "spec", c.rule.limit).map((r) => ({ v: r.v, charge: r.charge, n: r.n, contribution: 0, sub: `${int(new Set(c.detail.lines.filter((l) => l.spec === r.v).map((l) => l.doc)).size)} doctors` }));
+    if (snap) return detailCut(c.detail.lines, "spec", c.rule.limit).map((r) => ({ v: r.v, charge: r.charge, n: r.est, contribution: 0, sub: `${int(new Set(c.detail.lines.filter((l) => l.spec === r.v).map((l) => l.doc)).size)} doctors` }));
     return cut(lines, "spec", c.rule.limit).sort((a, b) => b.charge - a.charge).map((r) => ({ ...r, sub: `${int(r.n)} ${c.sel.group === "OPD_ER" ? "patients" : "nights"}` }));
   }, [lines, c.rule, snap, c.detail.lines, c.sel.group]);
   const series = useMemo(() => (c.rule && c.m ? ceilingSeries(c.x, c.rule.limit, c.asof, c.m.proj) : null), [c.x, c.rule, c.m, c.asof]);
