@@ -8,7 +8,7 @@ import type { DotcareFeed, Operations, PlanState, Prospect, Setup } from "../../
 import { rnd } from "../../domain/random";
 import type { ChargeSnapshotRepository, DotcareFeedRepository, OperationsRepository, PlanningRepository, ReferenceDataRepository, Repositories, SetupCollection, SetupRepository, UserRepository } from "../repositories";
 import { generateDemoFeed } from "./generator";
-import type { ScenarioDef } from "./scenarios";
+import { isSnapshotScenario, type ScenarioDef } from "./scenarios";
 import { baseSetup, MOCK_BUSINESS_UNITS, MOCK_PEOPLE, mkRule } from "./seedSetup";
 import { teachingInpIcu, teachingOpdEr } from "./teaching";
 import { createTestSnapshots, noSnapshots } from "./testSnapshots";
@@ -62,11 +62,19 @@ export function snapshotSetup(): Setup {
   });
   return s;
 }
+/**
+ * The setup the real data set starts from: no accounts, rules, subscriptions, mappings, care units or action types,
+ * only the app defaults (thresholds for new rules, System settings). Everything else comes from Dataverse or Settings.
+ */
+export function emptySetup(): Setup {
+  return { ...baseSetup(), accounts: [], buMappings: [], departmentMappings: [], careUnits: [], rules: [], subscriptions: [], actionTypes: [], duplicateAttempts: [] };
+}
 /** The snapshot data set has no patient-level feed: its figures come from the snapshots. */
 const NO_FEED: DotcareFeed = { visits: [], lines: [], nights: [], appointments: [], coverageReview: [], maxDay: DIM, backfill: null };
 
 function scenarioData(id: ScenarioDef["id"]) {
   if (id === "snap") return { feed: NO_FEED, setup: snapshotSetup() };
+  if (id === "empty") return { feed: NO_FEED, setup: emptySetup() };
   if (id === "t1") return teachingOpdEr();
   if (id === "t2") return teachingInpIcu();
   if (id === "v7") {
@@ -77,17 +85,18 @@ function scenarioData(id: ScenarioDef["id"]) {
   return { feed: demoFeedCache, setup: demoSetup() };
 }
 
-export function createMockRepositories(scenario: ScenarioDef): Repositories {
-  if (scenario.id === "snap" && !demoFeedCache) demoFeedCache = generateDemoFeed();
-  const snapshots: ChargeSnapshotRepository = scenario.id === "snap" ? createTestSnapshots(demoFeedCache!, demoSetup(), snapshotSetup().accounts.map((a) => a.name)) : noSnapshots;
+export function createMockRepositories(scenario: ScenarioDef, opts: { emptySetup?: boolean } = {}): Repositories {
+  if (isSnapshotScenario(scenario.id) && !demoFeedCache) demoFeedCache = generateDemoFeed();
+  const snapshots: ChargeSnapshotRepository = isSnapshotScenario(scenario.id) ? createTestSnapshots(demoFeedCache!, demoSetup(), snapshotSetup().accounts.map((a) => a.name)) : noSnapshots;
   const data = scenarioData(scenario.id);
-  let setup: Setup = clone(data.setup);
+  let setup: Setup = clone(opts.emptySetup ? emptySetup() : data.setup);
   let ops: Operations = { acks: {}, actions: [], activity: [], resched: {}, nextMonthRequests: {}, notes: [], monthClose: null };
   const plans: Record<string, PlanState> = {};
 
   const reference: ReferenceDataRepository = {
     listBusinessUnits: () => later(clone(MOCK_BUSINESS_UNITS)),
-    listPeople: () => later(clone(MOCK_PEOPLE)),
+    // The "empty" data set copies the real one: no sample people.
+    listPeople: () => later(scenario.id === "empty" ? [] : clone(MOCK_PEOPLE)),
   };
   // Mock signed-in user: Insurance Admin, with Test tools (switch role, data set, reset, run to close).
   const user: UserRepository = { currentUser: () => later({ id: "u-admin", name: "Insurance Admin (test)", role: "admin" as const, testTools: true }) };

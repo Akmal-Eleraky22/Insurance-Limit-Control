@@ -11,18 +11,17 @@
 export type SourceKind = "mock" | "dataverse";
 
 export const DATA_SOURCES: Record<
-  "businessUnits" | "setup" | "actionTypes" | "dotcareFeed" | "chargeSnapshots" | "operations" | "planning",
+  "businessUnits" | "setup" | "dotcareFeed" | "chargeSnapshots" | "operations" | "planning",
   SourceKind
 > = {
   /** Existing standard table `businessunit`. Generated service: src/generated/services/BusinessunitsService.ts */
   businessUnits: "mock",
-  /** Insurance Limit Control tables still being created (limit rules, accounts, mappings, alert subscriptions, ...). */
-  setup: "mock",
   /**
-   * Action types: Dataverse table ilc_actiontype, read and written by Settings › Action types. Like the snapshots,
-   * only for the "SQL snapshots" data set inside the Power Apps host; the demo data sets keep the prototype's types.
+   * Setup of the real data set (SQL snapshots in the host): Account, Limit Rule, Department group, Action Type,
+   * Alert Subscription and Subscription Recipient are read and saved in Dataverse (src/data/dataverse/setupDataverse.ts);
+   * the other setup starts empty.
    */
-  actionTypes: "dataverse",
+  setup: "dataverse",
   /** Read-only Dotcare feed (patients, visits, charges, night stays, appointments). */
   dotcareFeed: "mock",
   /**
@@ -31,8 +30,12 @@ export const DATA_SOURCES: Record<
    * and opens on it. Outside the host (npm run dev, e2e) that data set uses a test copy built from the demo data.
    */
   chargeSnapshots: "dataverse",
-  /** System-created records: alert acknowledgements, actions, Activity log rows, reschedule items. */
-  operations: "mock",
+  /**
+   * Records people create, real data set in the host: actions (Action), acknowledgements (Alert) and the Activity log
+   * (Change Log) are read and saved in Dataverse (src/data/dataverse/operationsDataverse.ts). Reschedule items,
+   * next-month requests and notifications (later phases) stay in the session.
+   */
+  operations: "dataverse",
   /** Recovery plans, saved scenarios, prospects and execution. */
   planning: "mock",
 };

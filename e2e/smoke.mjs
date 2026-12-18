@@ -66,7 +66,14 @@ const mapTo = async (code, part) => {
   await page.waitForTimeout(350);
 };
 
+/* ---------- Real data only: outside Power Apps without ?fixtures there is no sample data ---------- */
 await page.goto(URL);
+await page.waitForSelector("[data-outside-host]", { timeout: 30000 });
+ok("Outside Power Apps (no ?fixtures) the app shows no sample data, only how to open it", await page.locator("[data-overview]").count() === 0 && (await text()).includes("Open Insurance Limit Control in Power Apps"));
+
+// Test data sets only with ?fixtures (src/config/fixtures.ts)
+const FIX = URL + (URL.includes("?") ? "&" : "?") + "fixtures";
+await page.goto(FIX);
 await page.waitForSelector("[data-overview]", { timeout: 30000 });
 
 /* ---------- B7 demo controls hidden, B1 menu, Talent Acquisition shell ---------- */
@@ -530,6 +537,40 @@ await bad("SQL snapshots · Data feed");
 await dataSet("demo");
 await page.waitForSelector("[data-overview]");
 ok("Back on the demo data, the snapshot note is gone", await page.locator("[data-source-note]").count() === 0);
+
+/* ---------- Empty setup (what the real data set shows before Settings is filled): no sample data, no crash ---------- */
+await dataSet("empty");
+await page.waitForSelector(".page-head", { timeout: 30000 });
+await page.waitForTimeout(800);
+const SAMPLE = /Insurance Analyst|OPD Coordinator AHJ|Management Viewer|Tawuniya|MedGulf|ACC-BUPA|Insurance Admin \(test\)/;
+const noSample = async (where) => { const t = await text(); const m = t.match(SAMPLE); ok(`No sample names · ${where}`, !m, m ? m[0] : ""); };
+await bad("Empty setup · Overview");
+await noSample("Overview");
+for (const l of ["Limit status", "Drill-down", "Alerts & actions"]) {
+  await link(l).click();
+  await page.waitForSelector(".page-head", { timeout: 30000 });
+  await page.waitForTimeout(600);
+  await bad("Empty setup · " + l);
+  await noSample(l);
+}
+await link(/^Limit rules/).click();
+await page.waitForTimeout(500);
+ok("Empty setup: Limit rules lists nothing", (await page.locator("table tbody tr").count()) === 0);
+await noSample("Limit rules");
+await link(/^Alert subscriptions/).click();
+await page.waitForTimeout(500);
+ok("Empty setup: no subscriptions", (await text()).includes("No subscriptions yet"));
+await page.getByRole("button", { name: "Add subscription" }).first().click();
+await dialog.waitFor();
+ok("Empty setup: no people to pick, the form says so", await page.locator("[data-no-people]").count() === 1 && (await page.locator(".people-pick label").count()) === 0);
+await page.keyboard.press("Escape");
+await page.waitForTimeout(300);
+await link(/^System settings/).click();
+await page.waitForTimeout(500);
+await bad("Empty setup · System settings");
+await noSample("System settings");
+await dataSet("demo");
+await page.waitForSelector("[data-overview]");
 
 /* ---------- Responsive ---------- */
 await page.setViewportSize({ width: 900, height: 900 });

@@ -32,6 +32,8 @@ import { toNumber } from "../src/domain/engine/snapshots";
 import { Ilc_actiontypesilc_ownerteam } from "../src/generated/models/Ilc_actiontypesModel";
 import { TEAMS } from "../src/domain/constants";
 import { baseSetup as seedSetupForTypes } from "../src/data/mock/seedSetup";
+import { acknowledgementFromDataverse, acknowledgementToDataverse, actionFromDataverse, actionToDataverse, activityFromDataverse, activityToDataverse, parseActionName, ruleForAction, subscriptionFromDataverse, subscriptionToDataverse } from "../src/data/dataverse/opsMapping";
+import { accountFromDataverse, accountToDataverse, choiceOfGroup, departmentFromDataverse, departmentToDataverse, groupFromChoice, limitRuleFromDataverse, limitRuleToDataverse } from "../src/data/dataverse/setupMapping";
 import { DIM, iso } from "../src/domain/calendar";
 
 let failed = 0;
@@ -321,6 +323,77 @@ check("ICU average example: 1,020,000 ÷ 150 nights = 6,800", near(calculateIcuA
       const m2 = buildSnapshotModel(summary.concat(extra), sset2).info;
       check("Snapshots: unmapped contractor is listed", m2.unmapped.some((u) => u.codeType === "Account" && u.code === "Unknown Insurer"));
       check("Snapshots: patient-night groups are left out and reported", m2.unsupported.some((u) => u.group === "ICU" && u.rows === 1));
+    }
+
+    // ---------- Real setup tables (Dataverse) ↔ app records ----------
+    {
+      check("Setup: limit group choices map both ways", groupFromChoice(100000000) === "OPD_ER" && groupFromChoice("100000001") === "INP" && groupFromChoice(100000002) === "ICU" && groupFromChoice(5) === null
+        && (["OPD_ER", "INP", "ICU"] as const).every((g) => groupFromChoice(choiceOfGroup(g)) === g));
+      const acc = accountFromDataverse({ accountid: "f92cce14-0000-0000-0000-000000000001", name: " Bupa ", ilc_dotcareaccountcode: " Bupa ", statecode: 0 });
+      check("Setup: account reads name and Dotcare code", acc.name === "Bupa" && acc.dotcareCode === "Bupa" && acc.active);
+      const accOut = accountToDataverse({ ...acc, dotcareCode: "  " });
+      check("Setup: only the Dotcare code is written to the shared Account table; empty clears it", Object.keys(accOut).join() === "ilc_dotcareaccountcode" && accOut.ilc_dotcareaccountcode === null);
+      const rule = { id: "r1", accountId: acc.id, buId: "All", group: "OPD_ER" as const, limit: 2500, amber: 80, red: 100, min: 10, rush: 30, from: "2026-12-01", to: "", status: "Active" as const };
+      const out = limitRuleToDataverse(rule, "Bupa");
+      check("Setup: limit rule writes the account lookup, group choice, All business units and a name", out["ilc_Account@odata.bind"] === `/accounts(${acc.id})` && out.ilc_limitgroup === 100000000 && out.ilc_businessunitcode === "All" && out.ilc_limitrulename === "Bupa · All business units · " + GROUP_LABEL.OPD_ER && out.ilc_effectiveto === null && out.statecode === 0);
+      const back = limitRuleFromDataverse({ ilc_limitruleid: "r1", _ilc_account_value: acc.id, ilc_limitgroup: "100000000", ilc_businessunitcode: "all", ilc_limitamount: "2500.00", ilc_amberatpercent: "80", ilc_redatpercent: "100", ilc_minimumsample: "10", ilc_rushdaythresholdpercent: "30", ilc_effectivefrom: "2026-12-01T00:00:00Z", ilc_effectiveto: null, statecode: 0 });
+      check("Setup: limit rule reads back the same (numbers sent as text, dates with a time)", !!back && JSON.stringify(back) === JSON.stringify(rule), JSON.stringify(back));
+      check("Setup: an inactive rule and a rule with an unknown group", limitRuleFromDataverse({ ilc_limitgroup: 100000001, statecode: 1 })?.status === "Inactive" && limitRuleFromDataverse({ ilc_limitgroup: 7 }) === null);
+      const dep = departmentFromDataverse({ ilc_departmentgroupid: "d1", ilc_dotcaredepartmentcode: " OPD & ER ", ilc_limitgroup: 100000000, statecode: 0 });
+      check("Setup: department group reads the SQL department text as its code and name", !!dep && dep.dotcareCode === "OPD & ER" && dep.name === "OPD & ER" && dep.limitGroup === "OPD_ER" && dep.active);
+      const depOut = departmentToDataverse({ ...dep!, active: false });
+      check("Setup: department group writes code, group and Inactive", depOut.ilc_dotcaredepartmentcode === "OPD & ER" && depOut.ilc_limitgroup === 100000000 && depOut.statecode === 1 && depOut.statuscode === 2);
+      check("Setup: a department group without a code is skipped", departmentFromDataverse({ ilc_limitgroup: 100000000 }) === null);
+    }
+
+    // ---------- Subscriptions, actions, acknowledgements, Activity log (Dataverse) ↔ app records ----------
+    {
+      const ACC = "1295b4c0-0ffb-f111-a2cd-00224882d001", U1 = "11111111-1111-1111-1111-111111111111";
+      const sub = { id: "AS-1001", type: "instant" as const, accountId: ACC, buId: "All", group: "OPD_ER" as const, scope: { spec: "Orthopedics", svc: "s:123" }, sendWhen: ["overLimit" as const], people: [U1], teamsLink: "", time: "", active: true, fromDay: 18 };
+      const out = subscriptionToDataverse(sub);
+      check("Subscription: written with the account lookup, group, one Send when choice, service in the diagnosis column", out["ilc_Account@odata.bind"] === `/accounts(${ACC})` && out.ilc_limitgroup === 100000000 && out.ilc_sendwhen === 100000001 && out.ilc_diagnosiscode === "service:s:123" && out.ilc_type === 100000000 && out.ilc_sendtime === null);
+      const back = subscriptionFromDataverse({ ...out, ilc_alertsubscriptionid: "row1", ilc_subscriptionid: "AS-1001", _ilc_account_value: ACC, statecode: 0, createdon: "2026-12-18T10:00:00Z" }, [U1], new Set([ACC]));
+      check("Subscription: reads back the same", "sub" in back && JSON.stringify(back.sub) === JSON.stringify(sub), JSON.stringify(back));
+      const all = subscriptionFromDataverse({ ilc_subscriptionid: "AS-2", ilc_type: 100000000, ilc_sendwhen: 100000000, statecode: 0 }, [], new Set());
+      check("Subscription: empty account and group mean All; Warning means Warning and Over limit", "sub" in all && all.sub.accountId === "All" && all.sub.group === "All" && all.sub.buId === "All" && all.sub.sendWhen.join() === "warning,overLimit");
+      const junk = subscriptionFromDataverse({ ilc_subscriptionid: "AS-1000", ilc_type: 100000000, _ilc_account_value: "acc-sample", ilc_businessunitcode: "asdasdasd" }, [], new Set([ACC]));
+      check("Subscription: a row whose account has no Dotcare code is skipped with the reason", "skipped" in junk && junk.skipped.includes("AS-1000"));
+      const sum = (t: string) => { const r = subscriptionFromDataverse({ ilc_subscriptionid: "AS-3", ilc_type: 100000001, ilc_sendtime: t, statecode: 1 }, [], new Set()); return "sub" in r ? r.sub : null; };
+      check("Subscription: Daily summary before 12:00 is start of day, later is end of day", sum("07:30")?.type === "startOfDay" && sum("18:00")?.type === "endOfDay" && sum("18:00")?.active === false);
+
+      const RULE = "efff4816-13fb-f111-a2cd-00224882d001", TYPE = "22222222-2222-2222-2222-222222222222";
+      const rules = [{ id: RULE, accountId: ACC, buId: "All", group: "OPD_ER" as const, limit: 1500, amber: 80, red: 100, min: 10, rush: 30, from: "2026-12-01", to: "", status: "Active" as const }];
+      const types = [{ ...seedSetupForTypes().actionTypes[0], id: TYPE, name: "Review high-charge doctors" }];
+      const act = { id: "AC-007", alertId: "AL-x-W-17", accountId: ACC, buId: "bu-source", group: "OPD_ER" as const, type: "Review high-charge doctors", owner: "OPD Coordinators", scope: { spec: "Emergency", svc: "s:9" }, direction: "Decrease" as const, segment: "", assigned: "Dr. A | B", due: "2026-12-20", status: "In progress" as const, note: "Called", createdDay: 17, before: 2959, history: [] };
+      check("Action: the rule is found by account and group (All business units)", ruleForAction(rules, act, "2026-12-17")?.id === RULE);
+      const aw = actionToDataverse(act, RULE, TYPE);
+      check("Action: written with both required lookups and the choices", aw["ilc_LimitRuleID@odata.bind"] === `/ilc_limitrules(${RULE})` && aw["ilc_ActionTypeID@odata.bind"] === `/ilc_actiontypes(${TYPE})` && aw.ilc_ownerteam === 100000002 && aw.ilc_direction === 100000001 && aw.ilc_status === 100000002 && aw.ilc_duedate === "2026-12-20");
+      const ar = actionFromDataverse({ ...aw, ilc_actionid: "row9", _ilc_limitruleid_value: RULE, _ilc_actiontypeid_value: TYPE, createdon: "2026-12-17T09:00:00Z", ilc_duedate: "2026-12-20T00:00:00Z" }, rules, types as never);
+      check("Action: reads back the same (alert, business unit, service and assigned kept in the name)", !!ar && JSON.stringify(ar.action) === JSON.stringify({ ...act, assigned: "Dr. A / B" }), JSON.stringify(ar?.action));
+      check("Action: placeholder rows (no AC- number) are not read", parseActionName("Action 1") === null && actionFromDataverse({ ilc_actionname: "Action 1", _ilc_limitruleid_value: RULE }, rules, types as never) === null);
+
+      const ack = acknowledgementToDataverse({ id: "AL-1-W-17", type: "overLimit", trigger: "Over" }, "2026-12-17", "2026-12-18T08:00:00Z", U1);
+      check("Acknowledgement: an Alert row with severity, date and who", ack.ilc_alertname === "AL-1-W-17" && ack.ilc_severity === 100000001 && ack.ilc_alertdate === "2026-12-17" && ack["ilc_AckBy@odata.bind"] === `/systemusers(${U1})`);
+      const ackBack = acknowledgementFromDataverse({ ...ack, _ilc_ackby_value: U1 }, (id) => (id === U1 ? "Mona" : "?"));
+      check("Acknowledgement: read back by alert id with the person's name", ackBack?.alertId === "AL-1-W-17" && ackBack.ack.by === "Mona" && ackBack.ack.day === 18);
+      check("Acknowledgement: rows that are not app alerts are skipped", acknowledgementFromDataverse({ ilc_alertname: "Alert 1", ilc_ackon: "2026-12-17T08:00:00Z" }, () => "") === null);
+
+      const entry = { at: "18 Dec 20:44", day: 18, time: "20:44", user: "Mona", event: "Rule changed" as const, recordType: "Limit rule", record: "LR-01", field: "Limit", old: "15", new: "1500", note: "" };
+      const lw = activityToDataverse(entry, "2026-12-18T20:44:00", U1);
+      check("Activity log: a Change Log row named '<event> · <record>'", lw.ilc_changelogname === "Rule changed · LR-01" && lw.ilc_eventtype === "Rule changed" && lw.ilc_note === null);
+      const lr = activityFromDataverse({ ...lw, _ilc_changedby_value: U1 }, (id) => (id === U1 ? "Mona" : "?"));
+      check("Activity log: read back the same", !!lr && lr.event === "Rule changed" && lr.record === "LR-01" && lr.old === "15" && lr.new === "1500" && lr.user === "Mona" && lr.day === 18 && lr.time === "20:44", JSON.stringify(lr));
+      check("Activity log: placeholder rows (not an app event) are skipped", activityFromDataverse({ ilc_changelogname: "Change 1", ilc_tablename: "Account" }, () => "") === null);
+    }
+
+    // ---------- The "empty" data set (what the real one starts with): no sample data ----------
+    {
+      const emptyDef = SCENARIOS.find((x) => x.id === "empty")!;
+      const er = createMockRepositories(emptyDef);
+      const es = await er.setup.load();
+      const ppl = await er.reference.listPeople();
+      check("Empty data set: no sample accounts, rules, mappings, subscriptions, action types or people",
+        !!emptyDef && [es.accounts, es.rules, es.departmentMappings, es.buMappings, es.careUnits, es.subscriptions, es.actionTypes].every((x) => x.length === 0) && ppl.length === 0);
     }
 
     console.log(failed ? `\n${failed} check(s) failed` : "\nAll checks passed");

@@ -203,6 +203,49 @@ None of these have been made. Do not change the Dataverse schema until the produ
     - A contractor code instead of the name.
     - Why the 16 and 17 Dec summaries are identical.
 
+## No dummy data: real tables only (18 Dec, evening)
+
+- **In Power Apps** the app opens on the real data set only ("SQL snapshots"). There is no data-set picker.
+- **Outside Power Apps** (`npm run dev`) it shows only "Open Insurance Limit Control in Power Apps".
+  - The test data sets (demo, teaching, V7, the snapshot test copy and "empty") only appear with `?fixtures` in the URL (`src/config/fixtures.ts`). The e2e test uses that.
+- **Read and saved in Dataverse** (real data set, in the host):
+
+  | App | Dataverse table | Code |
+  |---|---|---|
+  | Settings › Accounts | Account: only accounts with a Dotcare account code; the app writes only that code | `setupDataverse.ts` |
+  | Settings › Limit rules | Limit Rule (existing rules keep their name, e.g. LR-01) | `setupDataverse.ts` |
+  | Settings › Department groups | Department group | `setupDataverse.ts` |
+  | Settings › Action types | Action Type | `actionTypesDataverse.ts` |
+  | Settings › Alert subscriptions | Alert Subscription + Subscription Recipient (→ User) | `setupDataverse.ts` |
+  | People to pick | enabled interactive Users; role from the 3 ILC security roles held directly | `peopleDataverse.ts` |
+  | Actions | Action (needs the limit rule and the action type) | `operationsDataverse.ts` |
+  | Acknowledge | Alert (one row per acknowledged alert) | `operationsDataverse.ts` |
+  | Activity log | Change Log (one row per entry) | `operationsDataverse.ts` |
+
+  The column mapping and its compromises are in `setupMapping.ts` and `opsMapping.ts`. The calculation checks test every mapping both ways.
+- **Compromises until the schema is approved:**
+  - Alert Subscription has no Service column, so the service is stored in Diagnosis code as `service:<id>`.
+  - Send when is a single choice: "Warning" means Warning and Over limit.
+  - "Daily summary" is one type: the send time tells start of day (before 12:00) from end of day.
+  - Action has no columns for the alert id, business unit, campaign segment, service or free-text "Assigned to", so these go into the action name: `AC-001 | type | alert=… | bu=… | segment=… | service=… | assigned=…`.
+- **Rows the app does not show:**
+  - placeholder rows ("Action 1–5", "Change 1–5");
+  - Change Log rows whose event is not an app event;
+  - subscriptions whose account has no Dotcare code. The Subscriptions screen says which rows were skipped (AS-1000 is a test row on "Adventure Works (sample)").
+- **Still session only:** care units, BU code mappings, System settings, and later-phase records (reschedules, next-month requests, notifications, month close).
+- **Not yet tried in the host:**
+  - the lookup writes (`…@odata.bind`), and clearing a lookup with `null`;
+  - the money column, which is in EGP on LR-01;
+  - the users query with the role filter.
+
+  A save that Dataverse refuses shows its message on screen.
+- **18 Dec Dataverse state** (read only):
+  - Bupa account 1295b4c0… with code "Bupa".
+  - Department groups: OPD & ER, Outpatient, ER.
+  - Limit rule LR-01: All business units, OPD & ER, limit 15, currency Egyptian Pound.
+  - Action types: the 7 from the prototype, imported on 18 Dec with the same mapping as Settings (Service is not saved yet: Levels has no Service choice). Each row also fills the primary name `ilc_actiontypename`.
+  - No user holds an ILC security role yet, so doctor-level alerts have no allowed recipients.
+
 ## Run and check
 
 ```bash
@@ -210,7 +253,7 @@ npm install
 npm run dev                      # http://localhost:3000 (if taken: npx vite --port 3100 --strictPort)
 npm run build                    # typecheck + single-file build into dist/
 npm run test:calc                # calculation checks (SQL snapshots, roles, data model, Bupa only) + 20 V7 replay checks
-ILC_URL=http://localhost:3100/ npm run e2e   # 173 browser checks (Part D checklist, TA shell, SQL snapshots, roles, departments)
+ILC_URL=http://localhost:3100/ npm run e2e   # browser checks (opens ?fixtures; also checks the no-sample-data page and the empty setup)
 ```
 
 - All of the above passed on 18 Dec. There is no lint script.
@@ -229,7 +272,9 @@ ILC_URL=http://localhost:3100/ npm run e2e   # 173 browser checks (Part D checkl
 ## Open items
 
 - The Dataverse approval list above.
-- Connect the setup tables (accounts, limit rules, subscriptions, settings, mappings) once they exist. Until then, Bupa's limit and the department mappings live only in the app's mock setup.
+- Try every Settings save, Acknowledge and New action once in the host (`pa app run`), then check the rows in Dataverse.
+- Approve a Service column on Alert Subscription and a multi-select Send when, and give Action columns for the alert, business unit, segment and assignee. Then drop the compromises above.
+- Connect System settings (General Setting) and the BU and care-unit code mappings.
 - Make the monitored month follow the latest DataDate instead of the fixed December 2026 (`src/domain/calendar.ts`).
 - Remove the dummy insurers from the demo, teaching and V7 data sets if the product owner wants this, rewriting the checks around Bupa.
 - Part C "later" changes (L1–L9) of the build guide.

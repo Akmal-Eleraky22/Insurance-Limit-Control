@@ -166,14 +166,14 @@ export function TestTools({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Test tools" sub={ENFORCE_DATAVERSE_ROLES ? "Outside the Power Apps host only. In the host the role comes from the signed-in user's Dataverse security roles and this menu is not shown." : "For development. Dataverse security roles are not enforced yet: everyone starts as Admin. Once they are (src/config/security.ts), the role comes from the signed-in user and this menu is not shown in Power Apps."} icon="flow" onClose={onClose}>
       <div className="fg">
-        <Select label="Data set" value={c.scenario.id} onChange={(v) => c.changeScenario(v)} options={c.scenarios.map((s) => [s.id, s.label] as [string, string])} />
+        {c.fixtures && <Select label="Data set" value={c.scenario.id} onChange={(v) => c.changeScenario(v)} options={c.scenarios.map((s) => [s.id, s.label] as [string, string])} />}
         <Select label="Act as (security role)" value={c.roleId} onChange={(v) => c.pickRole(v)} options={c.roles.map((r) => [r.id, r.hint ? `${r.label} · ${r.hint}` : r.label] as [string, string])} />
-        <label className="check wide"><input type="checkbox" aria-label="Show later-phase screens" checked={c.laterPhases} onChange={(e) => c.showLaterPhases(e.target.checked)} />Show later-phase screens (Patients, Drivers, Portfolio, Month close, Recovery planning, Integrations, Reschedule list)</label>
+        {c.fixtures && <label className="check wide"><input type="checkbox" aria-label="Show later-phase screens" checked={c.laterPhases} onChange={(e) => c.showLaterPhases(e.target.checked)} />Show later-phase screens (Patients, Drivers, Portfolio, Month close, Recovery planning, Integrations, Reschedule list)</label>}
       </div>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      {c.fixtures && <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <Button icon="refresh" onClick={() => { c.reset(); onClose(); }}>Reset demo</Button>
         <Button icon="next" disabled={c.asof >= c.maxDay} onClick={() => setConfirm(true)}>Run to close</Button>
-      </div>
+      </div>}
       {confirm && <div className="warnbox" role="alert" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
         <span style={{ flex: 1 }}>Process every remaining day up to {fmtDay(c.maxDay)}{c.maxDay === 31 ? " and close December" : " (last day in this data set)"}. You can move the As-of day back afterwards.</span>
         <Button kind="primary" onClick={() => { setConfirm(false); c.moveTo(c.maxDay); onClose(); }}>Run to {shortDay(c.maxDay)}</Button>

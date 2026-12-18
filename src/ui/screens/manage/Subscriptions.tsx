@@ -39,6 +39,7 @@ export function Subscriptions() {
       <PageHead title="Settings · Alert subscriptions" sub="Admin only" />
       <Card title="Alert subscriptions" icon="bell" sub="Who gets which alert or daily summary, where and when. Empty account, BU or group means all. Doctor-level subscriptions go only to the Insurance team or OPD Coordinators. Messages carry no patient details."
         actions={<Button kind="primary" icon="plus" onClick={() => setForm(<SubscriptionForm onClose={close} />)}>Add subscription</Button>}>
+        {!!s.subscriptionNotes?.length && <p className="note" data-subscription-notes>Not shown ({s.subscriptionNotes.length}): {s.subscriptionNotes.join("; ")}. Fix or remove these rows in Dataverse.</p>}
         {!s.subscriptions.length ? <Empty title="No subscriptions yet" icon="bell">Add one so alerts and summaries reach the right people.</Empty> : (
           <div className="tw"><table className="dt" data-subscriptions>
             <thead><tr><th>Type</th><th>Scope</th><th>Send when</th><th>People</th><th>Teams chat or channel</th><th>Send time</th><th>Active</th><th>Last sent</th><th></th></tr></thead>
@@ -90,7 +91,11 @@ export function SubscriptionForm({ rec, pre, onClose }: { rec?: AlertSubscriptio
   const blank: AlertSubscription = { id: "SB-" + String(Math.max(0, ...s.subscriptions.map((x) => +x.id.split("-")[1] || 0)) + 1).padStart(2, "0"), type: "instant", accountId: "All", buId: "All", group: "All", scope: {}, sendWhen: ["warning", "overLimit"], people: [], teamsLink: "", time: "", active: true, fromDay: c.asof };
   const [f, setF] = useState<AlertSubscription>(rec || { ...blank, ...pre, scope: { ...(pre?.scope || {}) } });
   const [errs, setErrs] = useState<string[]>([]);
+  const [q, setQ] = useState("");
   const instant = f.type === "instant", docLevel = instant && !!f.scope.doc;
+  // Long lists (Dataverse users): the people chosen, then up to 40 matches of the search.
+  const many = c.people.length > 20, needle = q.trim().toLowerCase();
+  const shown = !many ? c.people : c.people.filter((p) => f.people.includes(p.id)).concat(needle ? c.people.filter((p) => !f.people.includes(p.id) && p.name.toLowerCase().includes(needle)).slice(0, 40) : []);
   // Specialty, doctor and diagnosis values seen in the Dotcare data (doctor filtered by specialty).
   const values = (k: ScopeField, filter: Scope = {}) => c.scopeOptions(k, filter);
   const setType = (t: SubscriptionType) => setF({ ...f, type: t, time: t === "instant" ? "" : f.time || (t === "startOfDay" ? s.general.startOfDayTime : s.general.endOfDayTime), sendWhen: t === "instant" ? (f.sendWhen.length ? f.sendWhen : ["warning", "overLimit"]) : [], scope: t === "instant" ? f.scope : {} });
@@ -105,6 +110,8 @@ export function SubscriptionForm({ rec, pre, onClose }: { rec?: AlertSubscriptio
     if (!f.people.length && !f.teamsLink.trim()) e.push("Choose at least one person, or add a Teams chat or channel link.");
     if (f.teamsLink.trim() && !f.teamsLink.trim().startsWith(TEAMS_PREFIX)) e.push(`The Teams link must start with ${TEAMS_PREFIX}`);
     if (!instant && !/^\d{2}:\d{2}$/.test(f.time)) e.push("Enter the send time.");
+    // Dataverse keeps one "Daily summary" type: the send time tells start of day (before 12:00) from end of day.
+    else if (c.setupLive && !instant && (f.type === "startOfDay") !== f.time < "12:00") e.push(f.type === "startOfDay" ? "A start-of-day summary is sent before 12:00." : "An end-of-day summary is sent at 12:00 or later.");
     if (docLevel && f.people.some((id) => !DOCTOR_LEVEL_ROLES.includes(c.people.find((p) => p.id === id)?.role || "cc"))) e.push("Doctor-level alerts can only go to the Insurance team or OPD Coordinators.");
     const o = rec ? show(rec) : null, n = show(f);
     const changed = (Object.keys(LABELS) as (keyof typeof LABELS)[]).filter((k) => !o || o[k] !== n[k]);
@@ -131,10 +138,14 @@ export function SubscriptionForm({ rec, pre, onClose }: { rec?: AlertSubscriptio
           {c.source === "snapshot"
             ? <Select label="Service (optional)" value={f.scope.svc || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, svc: v || undefined } })} options={[["", "Any service"] as [string, string]].concat(values("svc", { spec: f.scope.spec, doc: f.scope.doc }).map((v) => [v, valName(v)] as [string, string]))} />
             : <Select label="Diagnosis (optional)" value={f.scope.dx || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, dx: v || undefined } })} options={[["", "Any diagnosis"] as [string, string]].concat(values("dx", { spec: f.scope.spec, doc: f.scope.doc }).map((v) => [v, valName(v)] as [string, string]))} />}
-          <Field wide label="Send when"><div className="checks">{(["warning", "overLimit"] as const).map((w) => <label key={w} className="check"><input type="checkbox" checked={f.sendWhen.includes(w)} onChange={(e) => setF({ ...f, sendWhen: (["warning", "overLimit"] as const).filter((q) => (q === w ? e.target.checked : f.sendWhen.includes(q))) })} />{SEND_LABEL[w]}</label>)}<span className="note">Expected warning and Expected over limit follow the same choice.</span></div></Field>
+          {c.setupLive
+            ? <Select label="Send when" value={f.sendWhen.includes("warning") ? "warning" : "overLimit"} onChange={(v) => setF({ ...f, sendWhen: v === "warning" ? ["warning", "overLimit"] : ["overLimit"] })} options={[["warning", "Warning and Over limit"], ["overLimit", "Over limit only"]]} hint="Expected warning and Expected over limit follow the same choice." />
+            : <Field wide label="Send when"><div className="checks">{(["warning", "overLimit"] as const).map((w) => <label key={w} className="check"><input type="checkbox" checked={f.sendWhen.includes(w)} onChange={(e) => setF({ ...f, sendWhen: (["warning", "overLimit"] as const).filter((q) => (q === w ? e.target.checked : f.sendWhen.includes(q))) })} />{SEND_LABEL[w]}</label>)}<span className="note">Expected warning and Expected over limit follow the same choice.</span></div></Field>}
         </>}
         <Field wide label={`People${docLevel ? " (Insurance team and OPD Coordinators only)" : ""}`}>
-          <div className="people-pick" role="group" aria-label="People">{c.people.map((p) => (
+          {!c.people.length && <span className="note" data-no-people>No people list is connected yet. Add a Teams chat or channel link below.</span>}
+          {many && <input className="input" type="search" aria-label="Find a person" placeholder={`Find a person (${c.people.length} users)`} value={q} onChange={(e) => setQ(e.target.value)} />}
+          <div className="people-pick" role="group" aria-label="People">{shown.map((p) => (
             <label key={p.id} className={"check" + (allowed(p.role) ? "" : " t-muted")}><input type="checkbox" checked={f.people.includes(p.id)} onChange={(e) => setF({ ...f, people: c.people.filter((q) => (q.id === p.id ? e.target.checked : f.people.includes(q.id))).map((q) => q.id) })} />{p.name}<span className="note">{ROLE_LABEL[p.role]}{p.buId ? " · " + c.names.bu(p.buId) : ""}</span></label>
           ))}</div>
         </Field>

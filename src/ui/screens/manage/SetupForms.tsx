@@ -58,7 +58,31 @@ export function SetupForm(p: ShellProps) {
 }
 const codeHint = "Exactly as Dotcare sends it. Not trimmed or changed. Must be unique in Setup.";
 
-export function AccountForm({ rec, preCode, onClose }: { rec?: Account; preCode?: string; onClose: () => void }) {
+export function AccountForm(p: { rec?: Account; preCode?: string; onClose: () => void }) {
+  const c = useData();
+  return c.setupLive ? <DataverseAccountForm {...p} /> : <TestAccountForm {...p} />;
+}
+
+/** Real data: an account is a row of the Dataverse Account table; Insurance Limit Control only sets its Dotcare account code. */
+function DataverseAccountForm({ rec, preCode, onClose }: { rec?: Account; preCode?: string; onClose: () => void }) {
+  const c = useData();
+  const choices = c.data.setup.accountChoices || [];
+  const [f, setF] = useState<Account>(rec || { id: choices[0]?.id || "", name: choices[0]?.name || "", dotcareCode: preCode || "", active: true, ownerTeam: "Insurance team" });
+  const t = { ...f, dotcareCode: f.dotcareCode.trim() };
+  return (
+    <SetupForm title={rec ? `Edit account ${rec.name}` : "Add account"} table="Account" record={t.name || "New account"} labels={{ name: "Account", dotcareCode: "Dotcare account code" }} old={rec} next={t} onClose={onClose}
+      codeCheck={t.dotcareCode ? { code: t.dotcareCode, type: "Account", recordId: rec?.id || null, label: `Account ${t.name}` } : undefined}
+      validate={() => [!t.id && "Choose an account from the Dataverse Account table.", !rec && !t.dotcareCode && "Enter the Dotcare account code: the account name exactly as SQL sends it (for example Bupa)."]}
+      ops={() => [{ kind: "upsert", collection: "accounts", record: t }]}
+      warn={rec && !t.dotcareCode ? "Without a Dotcare account code the account leaves Insurance Limit Control: its SQL figures are no longer matched." : "Saved to the Dataverse Account table (Dotcare account code only)."}>
+      {rec ? <TextInput label="Account" value={f.name} disabled onChange={() => undefined} />
+        : <Select label="Account (Dataverse Account table)" value={f.id} onChange={(v) => setF({ ...f, id: v, name: choices.find((a) => a.id === v)?.name || "" })} options={choices.length ? choices.map((a) => [a.id, a.name] as [string, string]) : [["", "No account without a code"]]} />}
+      <TextInput label="Dotcare account code" value={f.dotcareCode} hint="Exactly as SQL writes the contractor, for example Bupa" onChange={(v) => setF({ ...f, dotcareCode: v })} />
+    </SetupForm>
+  );
+}
+
+function TestAccountForm({ rec, preCode, onClose }: { rec?: Account; preCode?: string; onClose: () => void }) {
   const c = useData();
   const [f, setF] = useState<Account>(rec || { id: nextId(c.data.setup.accounts.map((a) => ({ id: a.id.replace("acc-", "AC-") })), "acc-"), name: "", dotcareCode: preCode || "", active: true, ownerTeam: "Insurance" });
   const t = { ...f, name: f.name.trim() };
@@ -99,10 +123,10 @@ export function DepartmentMappingForm({ rec, preCode, onClose }: { rec?: Departm
   return (
     <SetupForm title={rec ? `Edit department mapping ${rec.name}` : "Map a department code"} table="Dotcare code mapping" record={`${f.id} Department ${f.name || f.dotcareCode}`} labels={{ name: "Department name", dotcareCode: "Department code", limitGroup: "Limit group", active: "Active" }} old={rec} next={f} onClose={onClose}
       codeCheck={{ code: f.dotcareCode, type: "Department", recordId: rec?.id || null, label: `Department ${f.name || "(new)"}` }}
-      validate={() => [!f.name.trim() && "Enter a department name."]} ops={() => [{ kind: "upsert", collection: "departmentMappings", record: { ...f, name: f.name.trim() } }]}
+      validate={() => [!c.setupLive && !f.name.trim() && "Enter a department name.", !f.dotcareCode.trim() && "Enter the department code."]} ops={() => [{ kind: "upsert", collection: "departmentMappings", record: { ...f, name: c.setupLive ? f.dotcareCode.trim() : f.name.trim() } }]}
       warn={rec && rec.limitGroup !== f.limitGroup ? "Changing the limit group moves this department's charges to another limit from the next refresh." : null}>
-      <TextInput label="Department name" value={f.name} onChange={(v) => setF({ ...f, name: v })} hint="Shown in Settings only" />
-      <TextInput label="Department code" value={f.dotcareCode} hint={codeHint} onChange={(v) => setF({ ...f, dotcareCode: v })} />
+      {!c.setupLive && <TextInput label="Department name" value={f.name} onChange={(v) => setF({ ...f, name: v })} hint="Shown in Settings only" />}
+      <TextInput label="Department code" value={f.dotcareCode} hint={c.setupLive ? "Exactly as SQL writes it: OPD & ER (summary), Outpatient or ER (details)" : codeHint} onChange={(v) => setF({ ...f, dotcareCode: v })} />
       <Select label="Limit group" value={f.limitGroup} onChange={(v) => setF({ ...f, limitGroup: v as LimitGroup })} options={LIMIT_GROUPS.map((g) => [g, `${GROUP_LABEL[g]} · per ${GROUP_UNIT[g] === "night" ? "patient-night" : "unique patient"}`] as [string, string])} hint="OPD and ER share one limit. INP and ICU each have their own." />
       <Select label="Active" value={yn(f.active)} onChange={(v) => setF({ ...f, active: v === "Yes" })} options={["Yes", "No"]} />
     </SetupForm>
@@ -150,7 +174,7 @@ export function RuleForm({ rec, preset, onClose }: { rec?: LimitRule; preset?: {
       labels={{ accountId: "Account", buId: "Business unit", group: "Limit group", limit: "Limit per patient or night (SAR)", amber: "Warning from (% of limit)", red: "Over limit from (% of limit)", min: "Patients or nights needed for a status", rush: "Busy day above (% of a normal day)", from: "Valid from", to: "Valid to" }}
       validate={() => [!f.accountId && "Choose an account.", !(f.limit > 0) && "Limit per patient or night must be above 0.", f.limit > 0 && !decimals(f.limit) && "Limit per patient or night has at most 2 decimals.", ...thresholdErrors(f), !f.from && "Enter Valid from.", !!f.to && f.to < f.from && "Valid to must be on or after Valid from.", ov && "Another rule already covers these dates. Set its Valid to first."]}
       ops={() => [{ kind: "upsert", collection: "rules", record: f }]}>
-      <Select label="Account" value={f.accountId} onChange={(v) => setF({ ...f, accountId: v })} options={s.accounts.map((a) => [a.id, a.name] as [string, string])} />
+      <Select label="Account" value={f.accountId} onChange={(v) => setF({ ...f, accountId: v })} options={s.accounts.length ? s.accounts.map((a) => [a.id, a.name] as [string, string]) : [["", "Add an account in Settings › Accounts first"]]} />
       <Select label="Business unit" value={f.buId} onChange={(v) => setF({ ...f, buId: v })} options={[["All", "All business units"] as [string, string]].concat(c.data.bus.map((b) => [b.id, b.name] as [string, string]))} />
       <Field wide label="Limit group"><div className="checks" role="radiogroup" aria-label="Limit group">{LIMIT_GROUPS.map((g) => <label key={g} className="check"><input type="radio" name="limit-group" checked={f.group === g} onChange={() => setF({ ...f, group: g })} />{g === "OPD_ER" ? "OPD & ER (one shared limit, per unique patient)" : `${GROUP_LABEL[g]} (own limit, per patient-night)`}</label>)}</div></Field>
       <NumberInput label="Limit per patient or night (SAR)" hint={GROUP_UNIT[f.group] === "night" ? `Per ${GROUP_LABEL[f.group]} patient-night` : "Per unique patient across OPD and ER"} value={f.limit || ""} step={0.01} onChange={(v) => setF({ ...f, limit: n0(v) })} />

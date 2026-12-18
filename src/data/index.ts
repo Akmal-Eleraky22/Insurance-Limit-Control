@@ -1,45 +1,47 @@
 /**
- * Repository factory: picks mock or Dataverse per repository from src/config/dataSources.ts.
- * Connected today: Business Unit (optional switch), and for the "SQL snapshots" data set inside the Power Apps host
- * the SQL snapshot tables (Charge Per Unique Patient and its details) and Action Type (Settings › Action types). Insurance Limit Control settings
- * and operational tables are still on mock; switching them early throws a clear error.
+ * Repository factory.
  *
- * The signed-in user and their role: with ENFORCE_DATAVERSE_ROLES (src/config/security.ts) on, inside the Power Apps
- * host ALWAYS from Dataverse (security roles), whatever the data set, so authorization never comes from mock data or
- * Test tools. While it is off (development), and always outside the host, a mock Admin with Test tools.
+ * REAL DATA (inside the Power Apps host): the "SQL snapshots" data set, and nothing else.
+ *   figures        Charge Per Unique Patient and its details (Dataverse, loaded daily from SQL)
+ *   setup          Account (with a Dotcare account code), Limit Rule, Department group, Action Type (Dataverse),
+ *                  Alert Subscription + Subscription Recipient (Dataverse), read and saved by Settings; the rest starts
+ *                  empty (no sample data) — see setupDataverse.ts
+ *   operations     Action, Alert (acknowledgements), Change Log (Activity log) — see operationsDataverse.ts
+ *   business units Business Unit (Dataverse); people: the enabled Dataverse users (peopleDataverse.ts)
+ *   user           the signed-in user (name from the host; role from the Dataverse security roles when
+ *                  ENFORCE_DATAVERSE_ROLES is on, otherwise Admin with Test tools for development)
+ *
+ * TEST DATA (demo, teaching, V7, snapshot test copy): only outside the host with ?fixtures (src/config/fixtures.ts).
  */
 import { DATA_SOURCES } from "../config/dataSources";
+import { fixturesMode } from "../config/fixtures";
 import { inPowerAppsHost } from "../config/host";
 import { ENFORCE_DATAVERSE_ROLES } from "../config/security";
-import type { ActionType } from "../domain/types";
-import type { CurrentUser, Repositories, SetupRepository, UserRepository } from "./repositories";
-import { DataverseActionTypeRepository } from "./dataverse/actionTypesDataverse";
+import type { CurrentUser, Repositories, UserRepository } from "./repositories";
 import { DataverseChargeSnapshotRepository } from "./dataverse/chargeSnapshotsDataverse";
 import { DataverseReferenceRepository } from "./dataverse/referenceDataverse";
-import { DataverseUserRepository } from "./dataverse/userDataverse";
+import { createDataverseSetupRepository } from "./dataverse/setupDataverse";
+import { createDataverseOperationsRepository } from "./dataverse/operationsDataverse";
+import { listDataversePeople } from "./dataverse/peopleDataverse";
+import type { Person, Setup } from "../domain/types";
+import { DataverseUserRepository, hostUserName } from "./dataverse/userDataverse";
 import { NotConnectedError } from "./dataverse/notConnected";
 import { createMockRepositories } from "./mock/mockRepositories";
-import { SCENARIOS, type ScenarioDef } from "./mock/scenarios";
+import { isSnapshotScenario, SCENARIOS, type ScenarioDef } from "./mock/scenarios";
+
+export { fixturesMode } from "../config/fixtures";
 
 /** True when the "SQL snapshots" data set reads the real Dataverse tables. */
 export const liveSnapshots = () => DATA_SOURCES.chargeSnapshots === "dataverse" && inPowerAppsHost();
 
-/** The data set the app opens on: the SQL snapshots when they are live, otherwise the demo month. */
-export const defaultScenario = (): ScenarioDef => SCENARIOS.find((s) => s.id === (liveSnapshots() ? "snap" : "demo")) || SCENARIOS[0];
+/** The data set the app opens on: the real SQL snapshots; with ?fixtures (tests) the demo month. */
+export const defaultScenario = (): ScenarioDef => SCENARIOS.find((s) => s.id === (fixturesMode() ? "demo" : "snap")) || SCENARIOS[0];
 
-/** True when Settings › Action types reads and writes the Dataverse table (real data set, in the host). */
-export const liveActionTypes = (scenarioId: string) => DATA_SOURCES.actionTypes === "dataverse" && scenarioId === "snap" && inPowerAppsHost();
+/** The data sets that may be chosen: only the real one, except in test mode. */
+export const availableScenarios = (): ScenarioDef[] => (fixturesMode() ? SCENARIOS : SCENARIOS.filter((s) => s.id === "snap"));
 
-/** The setup of a data set, with its action types from Dataverse instead of the prototype's. */
-function withDataverseActionTypes(base: SetupRepository): SetupRepository {
-  const types = new DataverseActionTypeRepository();
-  return {
-    ...base,
-    load: async () => ({ ...(await base.load()), actionTypes: await types.list() }),
-    upsert: (collection, record) => (collection === "actionTypes" ? types.save(record as ActionType) : base.upsert(collection, record)),
-    remove: (collection, id) => (collection === "actionTypes" ? types.remove(id) : base.remove(collection, id)),
-  };
-}
+/** True when Settings reads and saves the Dataverse setup tables (the real data set, in the host). */
+export const liveSetup = (scenarioId: string) => DATA_SOURCES.setup === "dataverse" && scenarioId === "snap" && inPowerAppsHost();
 
 /** True when the app role comes from the signed-in user's Dataverse security roles. */
 export const rolesEnforced = () => ENFORCE_DATAVERSE_ROLES && inPowerAppsHost();
@@ -52,25 +54,47 @@ const dataverseUser: UserRepository = {
     return hostUser;
   },
 };
+/** In the host while roles are not enforced: the real signed-in name, Admin with Test tools (role switch only). */
+const hostDevUser: UserRepository = {
+  currentUser: async () => ({ id: "host-user", name: await hostUserName(), role: "admin", testTools: true }),
+};
+
+/** Dataverse users, read once per app session. */
+let peopleP: Promise<Person[]> | null = null;
+const dataversePeople = () => (peopleP ||= listDataversePeople().then((r) => { if (r.note) console.warn(r.note); return r.people; }).catch((e) => { peopleP = null; throw e; }));
 
 export function createRepositories(scenario: ScenarioDef): Repositories {
-  const mock = createMockRepositories(scenario);
+  const live = liveSetup(scenario.id);
+  const mock = createMockRepositories(scenario, { emptySetup: live });
+  if (live) {
+    const setupRepo = createDataverseSetupRepository(mock.setup, dataversePeople);
+    // Operations use the setup that was read last (rules and action types), so it is not read twice.
+    let lastSetup: Promise<Setup> | null = null;
+    const setup = { ...setupRepo, load: () => (lastSetup = setupRepo.load()) };
+    return {
+      ...mock,
+      reference: new DataverseReferenceRepository(dataversePeople),
+      setup,
+      operations: DATA_SOURCES.operations === "dataverse"
+        ? createDataverseOperationsRepository(mock.operations, { setup: () => lastSetup || setup.load(), people: dataversePeople })
+        : mock.operations,
+      snapshots: liveSnapshots() ? new DataverseChargeSnapshotRepository() : mock.snapshots,
+      user: rolesEnforced() ? dataverseUser : hostDevUser,
+    };
+  }
   const pending = (name: string) => {
     throw new NotConnectedError(name, "Its table is still being created. Keep it on \"mock\" in src/config/dataSources.ts.");
   };
-  if (DATA_SOURCES.setup === "dataverse") pending("Setup");
   if (DATA_SOURCES.dotcareFeed === "dataverse") pending("Dotcare feed");
-  if (DATA_SOURCES.operations === "dataverse") pending("Operations");
   if (DATA_SOURCES.planning === "dataverse") pending("Planning");
   return {
     ...mock,
-    reference:
-      DATA_SOURCES.businessUnits === "dataverse"
-        ? new DataverseReferenceRepository(() => mock.reference.listPeople())
-        : mock.reference,
-    setup: liveActionTypes(scenario.id) ? withDataverseActionTypes(mock.setup) : mock.setup,
-    snapshots: scenario.id === "snap" && liveSnapshots() ? new DataverseChargeSnapshotRepository() : mock.snapshots,
-    user: rolesEnforced() ? dataverseUser : mock.user,
+    reference: DATA_SOURCES.businessUnits === "dataverse" && inPowerAppsHost()
+      ? new DataverseReferenceRepository(() => mock.reference.listPeople())
+      : mock.reference,
+    setup: mock.setup,
+    snapshots: isSnapshotScenario(scenario.id) && liveSnapshots() ? new DataverseChargeSnapshotRepository() : mock.snapshots,
+    user: rolesEnforced() ? dataverseUser : inPowerAppsHost() ? hostDevUser : mock.user,
   };
 }
 

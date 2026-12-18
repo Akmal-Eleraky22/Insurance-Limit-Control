@@ -5,7 +5,8 @@
  * All calculations come from src/domain/engine; nothing is computed ad hoc in screens.
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { createRepositories, defaultScenario, liveActionTypes, SCENARIOS, type Repositories, type ScenarioDef } from "../data";
+import { availableScenarios, createRepositories, defaultScenario, fixturesMode, liveSetup, type Repositories, type ScenarioDef } from "../data";
+import { isSnapshotScenario } from "../data/mock/scenarios";
 import type { SetupCollection, SetupSingleton } from "../data/repositories";
 import { DIM, iso, isoToDay } from "../domain/calendar";
 import { GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, registerValueNames, TEAM_AUDIENCE, valName, CC_TEAM } from "../domain/constants";
@@ -99,7 +100,7 @@ function useAppState() {
     setError(null);
     try {
       const repos = createRepositories(sc);
-      const snapSet = sc.id === "snap";
+      const snapSet = isSnapshotScenario(sc.id);
       // The signed-in user first: a user without an Insurance Limit Control role gets no data at all.
       const me = await repos.user.currentUser();
       if (no !== loadNo.current) return;
@@ -149,7 +150,7 @@ function useAppState() {
   }, [role.id, laterPhases, snapMode]);
   /** Name shown on the user chip and written to the Activity log. On mock data: the test person for the chosen role. */
   const userName = useMemo(() => {
-    if (user && !user.testTools) return user.name;
+    if (user && (!user.testTools || !fixturesMode())) return user.name;
     if (!data || !user) return role.label;
     const k = roleKey(role.id);
     const p = data.people.find((q) => q.role === k && (!role.buId || q.buId === role.buId));
@@ -213,8 +214,9 @@ function useAppState() {
     const combos = data.setup.accounts.filter((a) => a.active).flatMap((a) => data.bus.filter((b) => b.active && (!role.buId || b.id === role.buId)).map((b) => [a.id, b.id] as const));
     const withRule = combos.filter(([a, b]) => ruleOnDay(data.setup, a, b, g, asof));
     const over = withRule.find(([a, b]) => evaluate(base.idx.get(ruleKey(a, b, g)), ruleOnDay(data.setup, a, b, g, asof)!, asof, fm0).status === "red");
-    const pick = over || withRule[0];
+    const pick = over || withRule[0] || combos[0];
     if (pick) setSel({ accountId: pick[0], buId: pick[1], group: g });
+    else setSel((x) => ({ ...x, accountId: "", buId: data.bus[0]?.id || x.buId }));
   }, [data, base]);
 
   /** Last day that can be shown: the newest snapshot on snapshot data, the last feed day otherwise. */
@@ -430,7 +432,8 @@ function useAppState() {
     setDrillState((s) => ((s.to && s.to > day) || (s.from && s.from > day) ? { ...s, from: null, to: null } : s));
   };
   const changeScenario = (id: string) => {
-    const sc = SCENARIOS.find((s) => s.id === id) || SCENARIOS[0];
+    const list = availableScenarios();
+    const sc = list.find((s) => s.id === id) || list[0];
     setScenario(sc);
     setSel({ ...sc.sel, buId: role.buId && sc.id === "demo" ? role.buId : sc.sel.buId });
     setOv({ accountId: "All", buId: "All", group: "All" });
@@ -475,14 +478,21 @@ function useAppState() {
   const reloadOps = async (d: Data) => { const ops = await d.repos.operations.load(); setData((cur) => (cur ? { ...cur, ops } : cur)); };
   const reloadSetup = async (d: Data) => { const setup = await d.repos.setup.load(); setData((cur) => (cur ? { ...cur, setup } : cur)); };
 
-  const ack = async (a: Alert) => {
+  /** A save that failed (for example Dataverse refused it) is shown, not lost silently. */
+  const saving = async (what: string, run: () => Promise<void>) => {
+    try { await run(); } catch (e) {
+      say(`${what} could not be saved: ${e instanceof Error ? e.message : String(e)}`);
+      if (data) await reloadOps(data).catch(() => undefined);
+    }
+  };
+  const ack = (a: Alert) => saving("The acknowledgement", async () => {
     if (!data || !perms.ack) return;
     if (data.ops.acks[a.id]) return;
-    await data.repos.operations.acknowledge(a.id, { by: userName, at: stamp(), day: asof });
+    await data.repos.operations.acknowledge(a.id, { by: userName, at: stamp(), day: asof }, a);
     await logActivity(data, [{ event: "Alert acknowledged", recordType: "Alert", record: a.id, field: "Acknowledged", old: "Open", new: "Acknowledged" }]);
     await reloadOps(data);
     say("Alert acknowledged");
-  };
+  });
   const avgAt = (a: Pick<Action, "accountId" | "buId" | "group" | "scope">, d: number) => {
     if (!data) return null;
     const r = ruleOnDay(data.setup, a.accountId, a.buId, a.group, d);
@@ -491,9 +501,9 @@ function useAppState() {
     if (Object.values(a.scope).some(Boolean)) return level(xx, a.scope, d, r, 1).avg;
     return evaluate(xx, r, d, data.setup.general.forecastMethod).avg;
   };
-  const addAction = async (a: Omit<Action, "id" | "status" | "note" | "createdDay" | "before" | "history">) => {
+  const addAction = (a: Omit<Action, "id" | "status" | "note" | "createdDay" | "before" | "history">) => saving("The action", async () => {
     if (!data || !perms.createAction) return;
-    const id = "AC-" + String(data.ops.actions.length + 1).padStart(3, "0");
+    const id = "AC-" + String(Math.max(0, ...data.ops.actions.map((x) => +x.id.replace(/^AC-/, "") || 0)) + 1).padStart(3, "0");
     const action: Action = { ...a, id, status: "Open", note: "", createdDay: asof, before: avgAt(a, asof), history: [{ status: "Open", by: userName, at: stamp() }] };
     await data.repos.operations.upsertAction(action);
     const where = `${names.account(a.accountId)} · ${names.bu(a.buId)} · ${GROUP_LABEL[a.group]}`;
@@ -505,8 +515,8 @@ function useAppState() {
     await logActivity(data, [{ event: "Action created", recordType: "Action", record: id, field: "Owner", old: "", new: a.owner, note: `${a.type}${a.alertId ? " · from " + a.alertId : ""}` }]);
     await reloadOps(data);
     say(`Action created: ${id} sent to ${a.owner}.`);
-  };
-  const updateAction = async (id: string, p: Partial<Action>) => {
+  });
+  const updateAction = (id: string, p: Partial<Action>) => saving("The action", async () => {
     if (!data || !(perms.createAction || perms.team)) return;
     const a = data.ops.actions.find((q) => q.id === id);
     if (!a) return;
@@ -518,7 +528,7 @@ function useAppState() {
     await logActivity(data, rows);
     await reloadOps(data);
     say(`${id} updated.`);
-  };
+  });
   const saveFlex = async (appt: { id: string; patientId: string; specialty: string; day: number }, flexible: "Yes" | "No", reason: string, rk: string) => {
     if (!data || !perms.flex) return;
     const old = data.ops.resched[appt.id];
@@ -625,7 +635,7 @@ function useAppState() {
   };
 
   return {
-    scenario, scenarios: SCENARIOS, changeScenario, reset, loading: !data && !error, error, data, base, names,
+    scenario, scenarios: availableScenarios(), changeScenario, reset, loading: !data && !error, error, data, base, names,
     roles, role, roleId: role.id, pickRole, perms, userName, testTools: !!user?.testTools, laterPhases, showLaterPhases, people: data?.people || [],
     /** True when the signed-in user has no Insurance Limit Control role: the app shows No access and loads no data. */
     noAccess: !!user && roleKey(role.id) === "none",
@@ -649,7 +659,11 @@ function useAppState() {
      */
     noSource: (g: LimitGroup | "All") => snapMode && g !== "All" && GROUP_UNIT[g] === "night",
     /** Settings › Action types reads and writes the Dataverse table Action Type. */
-    actionTypesLive: liveActionTypes(scenario.id),
+    actionTypesLive: liveSetup(scenario.id),
+    /** Settings reads and saves the Dataverse setup tables (Account, Limit Rule, Department group, Action Type). */
+    setupLive: liveSetup(scenario.id),
+    /** Test data may be shown (outside the host with ?fixtures only). */
+    fixtures: fixturesMode(),
     /** SQL snapshots: specialty / doctor / service subscriptions being read, read errors, and subscriptions with a diagnosis (no source). */
     levelAlerts: { loading: sliceState.loading, errors: sliceState.errors, diagnosis: snapMode ? diagnosisSubscriptions(data?.setup.subscriptions || []).length : 0 },
     snap: snapModel?.info || null, snapKind: data?.snap?.kind || null,

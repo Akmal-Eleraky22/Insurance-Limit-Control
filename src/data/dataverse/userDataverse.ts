@@ -21,6 +21,16 @@ import type { CurrentUser, UserRepository } from "../repositories";
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** The signed-in user's name from the Power Apps host (no Dataverse read). */
+export async function hostUserName(): Promise<string> {
+  try {
+    const ctx = await getContext();
+    return ctx.user.fullName || ctx.user.userPrincipalName || "Signed-in user";
+  } catch {
+    return "Signed-in user";
+  }
+}
+
 interface UserRow {
   systemuserid: string;
   fullname?: string;

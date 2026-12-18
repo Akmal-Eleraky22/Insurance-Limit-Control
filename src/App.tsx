@@ -1,3 +1,5 @@
+import { inPowerAppsHost } from "./config/host";
+import { fixturesMode } from "./config/fixtures";
 import { useState, type ComponentType } from "react";
 import type { ScreenId } from "./domain/permissions";
 import { AppProvider, useApp } from "./state/AppStore";
@@ -86,6 +88,17 @@ function Root() {
   );
 }
 
+/** Outside Power Apps there is no real data, and test data is only for automated tests (?fixtures). */
+function OutsideHost() {
+  return (
+    <div className="loading"><div className="card" style={{ maxWidth: 560 }} data-outside-host>
+      <h2>Open Insurance Limit Control in Power Apps</h2>
+      <p className="note" style={{ marginTop: 8 }}>The figures and settings come from Dataverse, which this app can only read inside Power Apps (the published app, or <code>pa app run</code>). No test data is shown here.</p>
+    </div></div>
+  );
+}
+
 export default function App() {
+  if (!inPowerAppsHost() && !fixturesMode()) return <OutsideHost />;
   return <ErrorBoundary><AppProvider><Root /></AppProvider></ErrorBoundary>;
 }

@@ -22,7 +22,7 @@ export class DataverseReferenceRepository implements ReferenceDataRepository {
     return (r.data || []).map((b) => ({ id: b.businessunitid, name: b.name, active: !b.isdisabled }));
   }
 
-  /** People come from systemuser and their security roles (Phase 2). Until that source is added, the mock directory is used. */
+  /** People: the enabled Dataverse users in the real data set (peopleDataverse.ts); otherwise the given list. */
   async listPeople(): Promise<Person[]> {
     return this.fallbackPeople();
   }

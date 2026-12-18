@@ -6,7 +6,7 @@
  * Every method is async so the mock behaves like the real data layer.
  */
 import type {
-  Acknowledgement, Action, ActivityEntry, BusinessUnit, NextMonthRequest, DotcareFeed, DuplicateCodeAttempt, MonthCloseSnapshot,
+  Acknowledgement, Action, ActivityEntry, Alert, BusinessUnit, NextMonthRequest, DotcareFeed, DuplicateCodeAttempt, MonthCloseSnapshot,
   Notification, Operations, Person, PlanState, Prospect, RescheduleItem, RoleKey, Setup, SnapshotDetailRow, SnapshotSummaryRow,
 } from "../domain/types";
 import type { DetailSliceFilter } from "../domain/engine/snapshotAlerts";
@@ -83,7 +83,8 @@ export interface ChargeSnapshotRepository {
 /** System-created and user-created operational records (feature 30-35, 50). */
 export interface OperationsRepository {
   load(): Promise<Operations>;
-  acknowledge(alertId: string, ack: Acknowledgement): Promise<void>;
+  /** alert: the alert itself, so the real data set can store its date, severity and trigger. */
+  acknowledge(alertId: string, ack: Acknowledgement, alert?: Pick<Alert, "id" | "type" | "trigger" | "day">): Promise<void>;
   upsertAction(action: Action): Promise<void>;
   /** Activity log rows written by people (Setup changes, acknowledgements, actions). Read only once written. */
   appendActivity(entries: ActivityEntry[]): Promise<void>;

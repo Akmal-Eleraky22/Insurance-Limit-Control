@@ -236,6 +236,10 @@ export interface DuplicateCodeAttempt {
 
 export interface Setup {
   accounts: Account[];
+  /** Real data set only: Dataverse accounts without a Dotcare account code, offered when an Admin adds an account. */
+  accountChoices?: { id: string; name: string }[];
+  /** Real data set only: Dataverse subscription rows that were not read, with the reason. */
+  subscriptionNotes?: string[];
   buMappings: BuMapping[];
   departmentMappings: DepartmentMapping[];
   careUnits: CareUnit[];

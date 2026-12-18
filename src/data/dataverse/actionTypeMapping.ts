@@ -2,7 +2,7 @@
  * Action Type (ilc_actiontype) ↔ the app's ActionType. Pure: no SDK import, so the calculation checks test it.
  *
  *   App                Dataverse
- *   name               ilc_name (required, 100 characters)
+ *   name               ilc_name (required, 100 characters); also the primary name ilc_actiontypename, so Dataverse views show it
  *   owner              ilc_ownerteam (choice; the app shows the same labels, see TEAMS)
  *   direction          ilc_direction: Increase / Decrease / Either (the app says "Both" for Either)
  *   scope              ilc_levels (multi-select): Specialty, Doctor, Diagnosis. "Account" is always saved, because an
@@ -35,6 +35,7 @@ export interface DataverseActionTypeRow {
 
 /** What is written on create or update. */
 export interface DataverseActionTypeRecord {
+  ilc_actiontypename: string;
   ilc_name: string;
   ilc_ownerteam: number;
   ilc_direction: number;
@@ -96,7 +97,7 @@ export function actionTypeToDataverse(t: ActionType): { record: DataverseActionT
     else levels.push(v);
   });
   return {
-    record: { ilc_name: t.name.trim(), ilc_ownerteam: owner, ilc_direction: direction, ilc_levels: levels, ilc_defaultduedays: Math.max(0, Math.round(t.dueDays)), ilc_active: t.active },
+    record: { ilc_actiontypename: t.name.trim(), ilc_name: t.name.trim(), ilc_ownerteam: owner, ilc_direction: direction, ilc_levels: levels, ilc_defaultduedays: Math.max(0, Math.round(t.dueDays)), ilc_active: t.active },
     dropped,
   };
 }
