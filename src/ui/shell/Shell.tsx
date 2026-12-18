@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ENFORCE_DATAVERSE_ROLES } from "../../config/security";
 import { APP } from "../../config/environment";
 import { fmtDay, shortDay } from "../../domain/calendar";
 import { GROUP_LABEL, LIMIT_GROUPS } from "../../domain/constants";
@@ -133,7 +134,9 @@ function ContextBar() {
         <Segmented label="Department" value={wide ? c.ov.group : c.sel.group} onChange={(v) => pick("group", v)} options={((wide ? [["All", "All"]] : []) as [LimitGroup | "All", string][]).concat(LIMIT_GROUPS.map((g) => [g, GROUP_LABEL[g]] as [LimitGroup | "All", string]))} />
       </Field>
       <AsOf />
-      <div className="refresh">Last data refresh<b>{fmtDay(c.asof)}, 23:00</b></div>
+      {c.source === "snapshot"
+        ? <div className="refresh" data-source-note>SQL snapshot{c.snapKind === "test" ? " (test copy)" : ""}<b>{c.snap?.snapshotDays.includes(c.asof) ? `DataDate ${fmtDay(c.asof)}` : `No snapshot on ${fmtDay(c.asof)}`}</b></div>
+        : <div className="refresh">Last data refresh<b>{fmtDay(c.asof)}, 23:00</b></div>}
     </div>
   );
 }
@@ -145,7 +148,7 @@ function AsOf() {
       <div className="stepper">
         <Button aria-label="Previous day" icon="chevronLeft" disabled={c.asof <= 1} onClick={() => c.moveTo(c.asof - 1)} />
         <select className="select" aria-label="As of" value={c.asof} onChange={(e) => c.moveTo(+e.target.value)} style={{ minWidth: 170 }}>
-          {Array.from({ length: c.maxDay }, (_, i) => <option key={i} value={i + 1}>Day {i + 1} · {shortDay(i + 1)}{bf && i + 1 <= bf[1] ? " (backfill)" : ""}</option>)}
+          {Array.from({ length: c.maxDay }, (_, i) => <option key={i} value={i + 1}>Day {i + 1} · {shortDay(i + 1)}{bf && i + 1 <= bf[1] ? " (backfill)" : ""}{c.snap && !c.snap.snapshotDays.includes(i + 1) ? " (no snapshot)" : ""}</option>)}
         </select>
         <Button aria-label="Next day" icon="chevronRight" disabled={c.asof >= c.maxDay} onClick={() => c.moveTo(c.asof + 1)} />
       </div>
@@ -157,14 +160,14 @@ function AsOf() {
  * Test tools (mock data only, change 5): the demo controls that used to sit in the header and filter bar.
  * In production the role comes from the user's Dataverse security role and this item is not shown.
  */
-function TestTools({ onClose }: { onClose: () => void }) {
+export function TestTools({ onClose }: { onClose: () => void }) {
   const c = useData();
   const [confirm, setConfirm] = useState(false);
   return (
-    <Modal title="Test tools" sub="Mock data only. Not shown to users once Dataverse roles are connected." icon="flow" onClose={onClose}>
+    <Modal title="Test tools" sub={ENFORCE_DATAVERSE_ROLES ? "Outside the Power Apps host only. In the host the role comes from the signed-in user's Dataverse security roles and this menu is not shown." : "For development. Dataverse security roles are not enforced yet: everyone starts as Admin. Once they are (src/config/security.ts), the role comes from the signed-in user and this menu is not shown in Power Apps."} icon="flow" onClose={onClose}>
       <div className="fg">
         <Select label="Data set" value={c.scenario.id} onChange={(v) => c.changeScenario(v)} options={c.scenarios.map((s) => [s.id, s.label] as [string, string])} />
-        <Select label="Act as (security role)" value={c.roleId} onChange={(v) => c.pickRole(v)} options={c.roles.map((r) => [r.id, r.label] as [string, string])} />
+        <Select label="Act as (security role)" value={c.roleId} onChange={(v) => c.pickRole(v)} options={c.roles.map((r) => [r.id, r.hint ? `${r.label} · ${r.hint}` : r.label] as [string, string])} />
         <label className="check wide"><input type="checkbox" aria-label="Show later-phase screens" checked={c.laterPhases} onChange={(e) => c.showLaterPhases(e.target.checked)} />Show later-phase screens (Patients, Drivers, Portfolio, Month close, Recovery planning, Integrations, Reschedule list)</label>
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

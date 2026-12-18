@@ -273,7 +273,7 @@ ok("B1: grey badge on System settings = unmapped codes", await settingsBadge() =
 await mapTo("BU-07", "AHJ");
 ok("B4c: mapping a code removes the row and lowers the badge", await page.locator('[data-unmapped-settings] tr[data-code="BU-07"]').count() === 0 && await settingsBadge() === 3);
 await mapTo("CARD-OPD-17", "OPD");
-await mapTo("ICU-03", "Intensive");
+await mapTo("ICU-03", "ICU");
 await page.locator('[data-unmapped-settings] tr[data-code="ACC-ALRJ"] button', { hasText: "Add account" }).click();
 await page.getByLabel("Account name").fill("Test insurer");
 await dialog.getByRole("button", { name: "Save" }).click();
@@ -296,6 +296,16 @@ await dialog.getByRole("button", { name: "Save" }).click();
 ok("Dotcare codes must be unique: duplicate refused", (await dialog.locator(".errors").innerText()).includes("already used"));
 await dialog.getByRole("button", { name: "Cancel" }).click();
 await bad("System settings");
+/* Data model 17 Dec: no Department table. Department codes map straight to a limit group. */
+await page.getByRole("button", { name: "Back to System settings", exact: true }).click();
+await page.locator('.hub-card[data-section="depts"]').click();
+await page.waitForSelector("[data-departments]");
+t = await text();
+ok("Departments: codes map straight to a limit group (no Departments table)", (await page.locator("[data-departments] tbody tr").count()) >= 4 && !t.includes("cr603") && !t.includes("Not mapped"));
+await page.locator(".page-head button", { hasText: "Add care unit" }).click();
+ok("Care unit form picks a limit group, not a department", await dialog.getByLabel("Limit group").count() === 1 && await dialog.getByLabel("Department").count() === 0);
+await dialog.getByRole("button", { name: "Cancel" }).click();
+await bad("Departments and care units");
 
 /* ---------- B4d Activity log ---------- */
 await link("Activity log").click();
@@ -317,22 +327,70 @@ ok("A5: empty list shows an empty state", (await text()).includes("Nothing in th
 await shot("03-activity");
 await bad("Activity log");
 
-/* ---------- Roles (B7 table) ---------- */
-await actAs("Insurance team");
-ok("Insurance team: no Settings group", await menu.getByRole("button", { name: /^Settings/ }).count() === 0);
+/* ---------- Roles: the three Dataverse security roles (Test tools stands in for the signed-in user's roles) ---------- */
+const ADMIN = "Admin · Insurance Limit Control - Admin", USER = "User · Insurance Limit Control - User", VIEWER = "View only · Insurance Limit Control - View Only", NONE = "No access · none of the three roles";
+await tools(async () => {
+  const o = await page.getByLabel("Act as (security role)").locator("option").allInnerTexts();
+  ok("Test tools offers exactly the three Dataverse roles and No access (Phase 1)", o.join("|") === [ADMIN, USER, VIEWER, NONE].join("|"), o.join(" | "));
+});
+const actionButtons = async () => page.locator("main button", { hasText: /^(Acknowledge|Create action|Update|Action|Alert)$/ }).count();
+const alertsTab = async (name) => { await nav("alerts"); await page.locator(".tabs [role=tab]", { hasText: name }).click(); await page.waitForTimeout(250); };
+
+await actAs(USER);
+ok("User: no Settings group", await menu.getByRole("button", { name: /^Settings/ }).count() === 0);
+for (const s of ["settings", "rules", "subscriptions", "activity", "mapping"]) {
+  await nav(s);
+  ok(`User cannot open ${s} by URL`, !(await heading()).startsWith("Settings") && !["Limit rules", "Alert subscriptions", "Activity log", "Dotcare mapping"].includes(await heading()), await heading());
+}
+await alertsTab("Alerts");
+ok("User: can acknowledge alerts and create actions", await page.locator("[data-alerts] button", { hasText: "Acknowledge" }).count() > 0 && await page.locator("main button", { hasText: "Create action" }).count() > 0);
+await nav("drill");
+ok("User: drill-down rows have Action but not Alert (subscriptions are Settings)", await page.locator('main button[aria-label^="Create action for"]').count() > 0 && await page.locator('main button[aria-label^="Subscribe to alerts for"]').count() === 0);
+ok("User: drill-down offers doctor rows", await page.locator(".seg button", { hasText: "Doctor" }).count() > 0);
+await nav("overview");
+ok("User: no unmapped-codes link (Settings)", await page.locator("[data-unmapped-link]").count() === 0);
+
+await actAs(VIEWER);
+ok("View only: Monitor screens in the menu, no Settings group", await menu.getByRole("button", { name: /^Settings/ }).count() === 0 && (await menu.innerText()).includes("Drill-down"));
 await nav("settings");
-ok("A non-admin cannot open Settings, even by URL", await heading() !== "Settings · System settings");
-await actAs("OPD Coordinator · AHJ");
+ok("View only cannot open Settings by URL", !(await heading()).startsWith("Settings"), await heading());
+await nav("status");
+await page.waitForSelector(".say");
+ok("View only: Limit status without Create action", await actionButtons() === 0);
+await alertsTab("Alerts");
+ok("View only: alerts listed without Acknowledge or Create action", await page.locator("[data-alerts] tbody tr").count() > 0 && await actionButtons() === 0);
+await alertsTab("Actions");
+ok("View only: actions listed without Update", await page.locator("main button", { hasText: /^Update$/ }).count() === 0);
+await nav("drill");
+ok("View only: drill-down with doctor rows but no row buttons", await page.locator(".seg button", { hasText: "Doctor" }).count() > 0 && await actionButtons() === 0);
+await bad("View only");
+
+await actAs(NONE);
+await page.waitForSelector("[data-no-access]");
+t = await text();
+ok("No access: own page, no menu, filters or figures", await page.locator("#app-nav").count() === 0 && await page.locator(".ctx").count() === 0 && !/SAR \d/.test(t));
+ok("No access: names the three roles to ask for", t.includes("Insurance Limit Control - Admin") && t.includes("Insurance Limit Control - User") && t.includes("Insurance Limit Control - View Only"));
+await nav("overview");
+ok("No access: a screen URL still shows No access", await page.locator("[data-no-access]").count() === 1 && await page.locator("[data-overview]").count() === 0);
+await page.locator("[data-no-access] button", { hasText: "Test tools" }).click();
+await dialog.waitFor();
+await page.getByLabel("Act as (security role)").selectOption({ label: ADMIN });
+await page.keyboard.press("Escape");
+await page.waitForSelector("#app-nav");
+ok("Admin again: Settings group back", await menu.getByRole("button", { name: /^Settings/ }).count() === 1);
+
+/* Later-phase roles (no Dataverse role yet): only with the later-phase screens on. */
+await tools(() => page.getByLabel("Show later-phase screens").check());
+await actAs("OPD Coordinator · AHJ · later phase, no Dataverse role yet");
 await nav("overview");
 ok("OPD Coordinator sees only their BU", (await page.locator("[data-overview] tbody").innerText()).includes("AHJ") && !(await page.locator("[data-overview] tbody").innerText()).includes("BU 2"));
-await actAs("Management");
+await actAs("Management · later phase, no Dataverse role yet");
 await nav("drill");
 ok("Management: no doctor rows", await page.locator(".seg button", { hasText: "Doctor" }).count() === 0);
 await nav("alerts");
 ok("Management: alerts view only", await page.locator("[data-alerts] button", { hasText: /Acknowledge|Create action/ }).count() === 0);
-await actAs("Contact Center");
-ok("Contact Center: no screens, receives Teams alerts only", (await text()).includes("receive alerts in Teams"));
-await actAs("Insurance Admin");
+await tools(() => page.getByLabel("Show later-phase screens").uncheck());
+ok("Turning later phases off returns a later-phase role to Admin", (await page.locator('select[aria-label="Act as (security role)"]').count()) === 0 && await menu.getByRole("button", { name: /^Settings/ }).count() === 1);
 
 /* ---------- Teaching data sets (confirmed calculation rules) ---------- */
 await dataSet("t2");
@@ -396,6 +454,52 @@ await menu.getByRole("button", { name: /^Settings/ }).click().catch(() => {});
 await link("Activity log").click();
 await page.locator(".qchip", { hasText: /^Rule changed/ }).click();
 ok("Reset clears session changes", (await text()).includes("Nothing in the Activity log for this filter"));
+
+/* ---------- SQL snapshots (Charge Per Unique Patient, test copy outside the Power Apps host) ---------- */
+ok("Outside the Power Apps host the app opens on the demo data, not the snapshots", await page.locator("[data-source-note]").count() === 0);
+await dataSet("snap");
+await nav("overview");
+await page.waitForSelector("[data-source-note]", { timeout: 30000 });
+t = await page.locator("[data-source-note]").innerText();
+ok("Snapshots: filter bar names the source and DataDate", t.includes("SQL snapshot (test copy)") && t.includes("DataDate"), t.replace(/\s+/g, " "));
+ok("Snapshots: business unit is All hospitals", (await page.locator(".ctx").innerText()).includes("All hospitals"));
+await bad("SQL snapshots · Overview");
+ok("Snapshots: INP and ICU cells say No data source yet (not Not enough data)", await page.locator("[data-overview] [data-no-source]").count() > 0 && (await page.locator("[data-overview] [data-no-source]").first().innerText()).includes("No data source yet"));
+await page.locator(".ctx .seg button", { hasText: "ICU" }).click();
+await nav("status");
+await page.waitForTimeout(300);
+ok("Snapshots: ICU Limit status explains there is no data source yet", (await text()).includes("No data source yet") && (await text()).includes("patient-night"));
+await nav("drill");
+await page.waitForTimeout(300);
+ok("Snapshots: ICU drill-down explains there is no data source yet", (await text()).includes("No data source yet"));
+await page.locator(".ctx .seg button", { hasText: "OPD & ER" }).click();
+await nav("overview");
+await nav("status");
+await page.waitForSelector(".say");
+ok("Snapshots: patients counted once in SQL", (await text()).includes("counted once in SQL"));
+ok("Snapshots: Limit status shows charges by specialty", (await text()).includes("Charges by specialty"));
+await bad("SQL snapshots · Limit status");
+await nav("drill");
+await page.waitForSelector('[data-source="snapshot"] tbody tr', { timeout: 30000 });
+const asofNow = await page.locator('select[aria-label="As of"]').inputValue();
+ok("Snapshots: drill-down reads the details of the as-of DataDate", (await page.locator("[data-snapshot-date]").getAttribute("data-snapshot-date")).endsWith("-" + asofNow.padStart(2, "0")));
+ok("Snapshots: drill-down has Outpatient and ER cards", await page.locator('[data-vt="E"]').count() === 1 && await page.locator('[data-vt="R"]').count() === 1);
+ok("Snapshots: drill-down has rows", (await page.locator('[data-source="snapshot"] tbody tr').count()) > 0);
+await bad("SQL snapshots · Drill-down");
+await page.locator('select[aria-label="As of"]').selectOption("7");
+await page.waitForTimeout(500);
+ok("Snapshots: a day without a snapshot is named", (await page.locator("[data-source-note]").innerText()).includes("No snapshot on"));
+ok("Snapshots: As-of list marks the day without a snapshot", (await page.locator('select[aria-label="As of"] option[value="7"]').innerText()).includes("(no snapshot)"));
+await page.waitForSelector('[data-snapshot-date$="-06"]', { timeout: 30000 });
+ok("Snapshots: drill-down falls back to the snapshot before", (await page.locator("[data-snapshot-date]").innerText()).includes("latest snapshot on or before"));
+await page.locator('select[aria-label="As of"]').selectOption(asofNow);
+await link(/^System settings/).click();
+await page.locator('.hub-card[data-section="feed"]').click();
+await page.waitForSelector("[data-snapshot-feed]", { timeout: 30000 });
+await bad("SQL snapshots · Data feed");
+await dataSet("demo");
+await page.waitForSelector("[data-overview]");
+ok("Back on the demo data, the snapshot note is gone", await page.locator("[data-source-note]").count() === 0);
 
 /* ---------- Responsive ---------- */
 await page.setViewportSize({ width: 900, height: 900 });

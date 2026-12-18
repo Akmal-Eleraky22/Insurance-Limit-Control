@@ -64,7 +64,7 @@ export const TEAM_AUDIENCE: Record<string, string> = {
 export const DOCTOR_LEVEL_AUDIENCES = ["Insurance team", "OPD Coordinators of the BU"];
 
 /** Security roles. Doctor-level data and doctor-level subscriptions are for the Insurance team and OPD Coordinators only. */
-export const ROLE_LABEL: Record<RoleKey, string> = { admin: "Insurance Admin", analyst: "Insurance team", coord: "OPD Coordinator", mgmt: "Management", cc: "Contact Center" };
+export const ROLE_LABEL: Record<RoleKey, string> = { admin: "Admin", analyst: "User", viewer: "View only", none: "No access", coord: "OPD Coordinator", mgmt: "Management", cc: "Contact Center" };
 export const DOCTOR_LEVEL_ROLES: RoleKey[] = ["admin", "analyst", "coord"];
 export const SUBSCRIPTION_TYPE_LABEL: Record<SubscriptionType, string> = { instant: "Instant alert", startOfDay: "Start-of-day summary", endOfDay: "End-of-day summary" };
 /** Base severity of an alert type: expected alerts follow the same Send when choice as actual ones. */
@@ -82,7 +82,13 @@ export const DX_NAME: Record<string, string> = {
   K29: "Gastritis", J06: "Upper respiratory infection", G43: "Migraine", H52: "Refraction disorder", G54: "Nerve root disorder", "N39.0": "Urinary tract infection",
   J18: "Pneumonia", I21: "Acute myocardial infarction", A41: "Sepsis", K35: "Appendicitis", S72: "Hip fracture",
 };
-export const valName = (v: string) => (v === "" ? "Not recorded" : DX_NAME[v] ? `${v} ${DX_NAME[v]}` : v);
+/**
+ * Display names of scope values that are keys in the source (doctor key, service ID from the SQL snapshots).
+ * Filled when snapshot details are loaded; values without a name are shown as they are.
+ */
+const VALUE_NAMES = new Map<string, string>();
+export const registerValueNames = (entries: Iterable<[string, string]>) => { for (const [k, v] of entries) VALUE_NAMES.set(k, v); };
+export const valName = (v: string) => (v === "" ? "Not recorded" : VALUE_NAMES.get(v) ?? (DX_NAME[v] ? `${v} ${DX_NAME[v]}` : v));
 
 /** Recovery planning: prospect segments and their suggested task (Synapse V7). */
 export const PROSPECT_SEGMENTS = ["Missed appointment", "Follow-up due", "Inactive · care due", "Pending referral", "Cancelled visit"];

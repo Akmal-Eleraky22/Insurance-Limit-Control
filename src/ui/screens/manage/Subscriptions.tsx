@@ -1,15 +1,14 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { shortDay } from "../../../domain/calendar";
 import { DOCTOR_LEVEL_ROLES, FIELD, GROUP_LABEL, LIMIT_GROUPS, ROLE_LABEL, SUBSCRIPTION_TYPE_LABEL, valName } from "../../../domain/constants";
 import { hasLevel, isDoctorLevel } from "../../../domain/engine/alerts";
-import { fieldValue } from "../../../domain/engine/drill";
 import type { AlertSubscription, Scope, ScopeField, SubscriptionType } from "../../../domain/types";
 import { useData, type LogChange } from "../../../state/AppStore";
 import { Button, Card, Empty, Errors, Field, Modal, PageHead, Select, TextInput } from "../../components/primitives";
 
 const SEND_LABEL = { warning: "Warning", overLimit: "Over limit" } as const;
 const TEAMS_PREFIX = "https://teams.microsoft.com/";
-const LEVELS: ScopeField[] = ["spec", "doc", "dx"];
+const LEVELS: ScopeField[] = ["spec", "doc", "dx", "svc"];
 
 /** "All accounts · All BUs · All groups" or "Bupa · AHJ · OPD & ER". */
 export function useScopeText() {
@@ -93,8 +92,7 @@ export function SubscriptionForm({ rec, pre, onClose }: { rec?: AlertSubscriptio
   const [errs, setErrs] = useState<string[]>([]);
   const instant = f.type === "instant", docLevel = instant && !!f.scope.doc;
   // Specialty, doctor and diagnosis values seen in the Dotcare data (doctor filtered by specialty).
-  const lines = useMemo(() => [...c.base.idx.values()].flatMap((x) => x.lines), [c.base]);
-  const values = (k: ScopeField, filter: Scope = {}) => [...new Set(lines.filter((l) => Object.entries(filter).every(([fk, fv]) => !fv || fieldValue(l, fk as ScopeField) === fv)).map((l) => fieldValue(l, k)))].filter(Boolean).sort();
+  const values = (k: ScopeField, filter: Scope = {}) => c.scopeOptions(k, filter);
   const setType = (t: SubscriptionType) => setF({ ...f, type: t, time: t === "instant" ? "" : f.time || (t === "startOfDay" ? s.general.startOfDayTime : s.general.endOfDayTime), sendWhen: t === "instant" ? (f.sendWhen.length ? f.sendWhen : ["warning", "overLimit"]) : [], scope: t === "instant" ? f.scope : {} });
   const show = (x: AlertSubscription) => ({
     type: SUBSCRIPTION_TYPE_LABEL[x.type], scope: scopeText(x) + (hasLevel(x) ? " · " + levelText(x.scope) : ""), sendWhen: x.type === "instant" ? x.sendWhen.map((w) => SEND_LABEL[w]).join(", ") : "—",
@@ -129,8 +127,10 @@ export function SubscriptionForm({ rec, pre, onClose }: { rec?: AlertSubscriptio
         <Select label="Limit group" value={f.group} onChange={(v) => setF({ ...f, group: v as AlertSubscription["group"] })} options={[["All", "All groups"] as [string, string]].concat(LIMIT_GROUPS.map((g) => [g, GROUP_LABEL[g]] as [string, string]))} />
         {instant && <>
           <Select label="Specialty (optional)" value={f.scope.spec || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, spec: v || undefined, doc: undefined } })} options={[["", "Any specialty"] as [string, string]].concat(values("spec").map((v) => [v, v] as [string, string]))} />
-          <Select label="Doctor (optional)" value={f.scope.doc || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, doc: v || undefined } })} options={[["", "Any doctor"] as [string, string]].concat(values("doc", { spec: f.scope.spec }).map((v) => [v, v] as [string, string]))} hint="Setting a doctor makes this a doctor-level subscription." />
-          <Select label="Diagnosis (optional)" value={f.scope.dx || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, dx: v || undefined } })} options={[["", "Any diagnosis"] as [string, string]].concat(values("dx", { spec: f.scope.spec, doc: f.scope.doc }).map((v) => [v, valName(v)] as [string, string]))} />
+          <Select label="Doctor (optional)" value={f.scope.doc || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, doc: v || undefined } })} options={[["", "Any doctor"] as [string, string]].concat(values("doc", { spec: f.scope.spec }).map((v) => [v, valName(v)] as [string, string]))} hint="Setting a doctor makes this a doctor-level subscription." />
+          {c.source === "snapshot"
+            ? <Select label="Service (optional)" value={f.scope.svc || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, svc: v || undefined } })} options={[["", "Any service"] as [string, string]].concat(values("svc", { spec: f.scope.spec, doc: f.scope.doc }).map((v) => [v, valName(v)] as [string, string]))} />
+            : <Select label="Diagnosis (optional)" value={f.scope.dx || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, dx: v || undefined } })} options={[["", "Any diagnosis"] as [string, string]].concat(values("dx", { spec: f.scope.spec, doc: f.scope.doc }).map((v) => [v, valName(v)] as [string, string]))} />}
           <Field wide label="Send when"><div className="checks">{(["warning", "overLimit"] as const).map((w) => <label key={w} className="check"><input type="checkbox" checked={f.sendWhen.includes(w)} onChange={(e) => setF({ ...f, sendWhen: (["warning", "overLimit"] as const).filter((q) => (q === w ? e.target.checked : f.sendWhen.includes(q))) })} />{SEND_LABEL[w]}</label>)}<span className="note">Expected warning and Expected over limit follow the same choice.</span></div></Field>
         </>}
         <Field wide label={`People${docLevel ? " (Insurance team and OPD Coordinators only)" : ""}`}>

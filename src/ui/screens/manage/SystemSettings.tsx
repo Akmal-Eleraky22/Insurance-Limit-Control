@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { shortDay } from "../../../domain/calendar";
+import { isoToDay, shortDay } from "../../../domain/calendar";
 import { FIELD, GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS } from "../../../domain/constants";
 import { codeRegistry, validateDotcareCode, type UnmappedCode } from "../../../domain/engine/mapping";
 import { int } from "../../../domain/format";
@@ -16,7 +16,7 @@ interface SectionDef { id: string; title: string; icon: IconName; card: string; 
 const SECTIONS: SectionDef[] = [
   { id: "accounts", title: "Insurance accounts", icon: "briefcase", card: "Insurance companies and their exact Dotcare account codes.", note: "The insurance company with its Dotcare account code. Codes must match Dotcare exactly and be unique." },
   { id: "bus", title: "Business units", icon: "hospital", card: "Dotcare codes for the existing Business Unit table.", note: "Business units come from the existing Dataverse Business Unit table (businessunit, read only here). That table has no Dotcare code, so the code is kept in the Insurance Limit Control mapping." },
-  { id: "depts", title: "Departments and care units", icon: "layers", card: "Limit group of each department, and the units every charge line is attributed to.", note: "Departments come from the existing Departments table (cr603_chklist_departments). Each mapped department belongs to one limit group. Care units carry the unit code on every charge line, so INP and ICU charges are attributed by unit, never by amount." },
+  { id: "depts", title: "Departments and care units", icon: "layers", card: "Limit group of each department code, and the units every charge line is attributed to.", note: "Each department code from the source (Dotcare or SQL) maps to one limit group; there is no separate Department table. Care units carry the unit code on every charge line, so INP and ICU charges are attributed by unit, never by amount." },
   { id: "types", title: "Action types", icon: "target", card: "Types, owner teams and scope offered when someone creates an action.", note: "Types offered when someone creates an action." },
   { id: "feed", title: "Data feed", icon: "database", card: "Refresh, backfill and data-quality counters.", note: "The simulated Dotcare feed for this data set and how each data-quality case is treated." },
 ];
@@ -39,7 +39,7 @@ function SettingsHome() {
     [SETTING_LABEL.endOfDayTime, g.endOfDayTime, () => setForm(<SettingForm k="endOfDayTime" onClose={close} />)],
     [SETTING_LABEL.forecastMethod, g.forecastMethod === "monthToDate" ? "Month-to-date run rate" : "Pace of the last 7 days", () => setForm(<SettingForm k={"forecastMethod" as SettingKey} onClose={close} />)],
     ["Default thresholds for new rules", `Warning from ${s.defaults.amber}% · Over limit from ${s.defaults.red}% · ${s.defaults.min} patients or nights · Busy day above ${s.defaults.rush}%`, () => setForm(<ThresholdForm onClose={close} />)],
-    ["Data refresh", "Daily at 23:00 from Dotcare", null],
+    ["Data refresh", c.source === "snapshot" ? (c.snapKind === "dataverse" ? "Daily at 12:00 (Egypt time) by the Dataflow from SQL. Each load is the month to date of the day before." : "Test copy of the SQL snapshots, built from the demo data") : "Daily at 23:00 from Dotcare", null],
     ["Charge basis (C1)", <>Services done as billed · {g.chargeBasisConfirmed ? <Chip tone="ok" sm>Confirmed</Chip> : <Chip tone="warn" sm>Not yet confirmed</Chip>}</>, () => setForm(<C1Form onClose={close} />)],
   ];
   if (c.laterPhases) rows.push(["Later-phase settings (test)", `Patient reference SAR ${g.patientReference} · planning conversion ${g.planning.conversionPct}%`, () => setForm(<PlanningForm onClose={close} />)]);
@@ -79,12 +79,10 @@ function UnmappedCodes({ onForm, close }: { onForm: (f: ReactNode) => void; clos
   const c = useData(), s = c.data.setup;
   const [pick, setPick] = useState<Record<string, string>>({});
   const [err, setErr] = useState<Record<string, string>>({});
-  const registry = useMemo(() => codeRegistry(s, { bu: c.names.bu, dept: c.names.dept }), [s, c.names]);
-  const groupOf = (deptId: string) => s.departmentMappings.find((m) => m.active && m.departmentId === deptId)?.limitGroup;
+  const registry = useMemo(() => codeRegistry(s, { bu: c.names.bu }), [s, c.names]);
   const options = (u: UnmappedCode): [string, string][] =>
     u.codeType === "Business unit" ? c.data.bus.map((b) => [b.id, b.name])
-    : u.codeType === "Department" ? c.data.depts.flatMap((d): [string, string][] => { const gg = groupOf(d.id); return gg ? [[`${d.id}|${gg}`, `${d.name} · ${GROUP_LABEL[gg]}`]] : LIMIT_GROUPS.map((x) => [`${d.id}|${x}`, `${d.name} · ${GROUP_LABEL[x]}`]); })
-    : u.codeType === "Care unit" ? s.departmentMappings.filter((m) => m.active).map((m) => [m.departmentId, `New unit in ${c.names.dept(m.departmentId)} · ${GROUP_LABEL[m.limitGroup]} ${per(m.limitGroup)}`])
+    : u.codeType === "Department" || u.codeType === "Care unit" ? LIMIT_GROUPS.map((x): [string, string] => [x, `${GROUP_LABEL[x]} · ${per(x)}`])
     : [];
   const save = async (u: UnmappedCode) => {
     const k = u.codeType + "|" + u.code, v = pick[k];
@@ -97,17 +95,17 @@ function UnmappedCodes({ onForm, close }: { onForm: (f: ReactNode) => void; clos
     const nid = (list: { id: string }[], pre: string) => pre + String(Math.max(0, ...list.map((x) => +x.id.split("-")[1] || 0)) + 1).padStart(2, "0");
     let op: SetupOp, target = "";
     if (u.codeType === "Business unit") { op = { kind: "upsert", collection: "buMappings", record: { id: nid(s.buMappings, "BM-"), businessUnitId: v, dotcareCode: u.code, active: true } }; target = `BU ${c.names.bu(v)}`; }
-    else if (u.codeType === "Department") { const [dep, g] = v.split("|"); op = { kind: "upsert", collection: "departmentMappings", record: { id: nid(s.departmentMappings, "DM-"), departmentId: dep, dotcareCode: u.code, limitGroup: g as LimitGroup, active: true } }; target = `Department ${c.names.dept(dep)} · ${GROUP_LABEL[g as LimitGroup]}`; }
-    else { op = { kind: "upsert", collection: "careUnits", record: { id: nid(s.careUnits, "CU-"), name: u.code, dotcareCode: u.code, departmentId: v, active: true } }; target = `Unit ${u.code} in ${c.names.dept(v)}`; }
+    else if (u.codeType === "Department") { op = { kind: "upsert", collection: "departmentMappings", record: { id: nid(s.departmentMappings, "DM-"), name: u.code, dotcareCode: u.code, limitGroup: v as LimitGroup, active: true } }; target = `Department ${u.code} · ${GROUP_LABEL[v as LimitGroup]}`; }
+    else { op = { kind: "upsert", collection: "careUnits", record: { id: nid(s.careUnits, "CU-"), name: u.code, dotcareCode: u.code, limitGroup: v as LimitGroup, active: true } }; target = `Unit ${u.code} · ${GROUP_LABEL[v as LimitGroup]}`; }
     setErr({ ...err, [k]: "" });
     await c.saveSetup([op], [{ event: "Setting changed", recordType: "Dotcare code mapping", record: u.code, field: u.codeType, old: "Unmapped", new: `Mapped to ${target}`, note: `${u.visits} visits counted from the next refresh` }], "Saved");
   };
-  const list = c.unmapped.codes;
+  const list = c.unmapped.codes, snap = c.source === "snapshot";
   return (
-    <Card title={<>Unmapped Dotcare codes {list.length > 0 && <span className="count-badge" aria-label={`${list.length} unmapped`}>{list.length}</span>}</>} icon="link" sub="Visits with these codes are left out until mapped." id="unmapped">
-      {!list.length ? <Empty title="All Dotcare codes are mapped." icon="checkCircle" /> : (
+    <Card title={<>{snap ? "Unmapped source values" : "Unmapped Dotcare codes"} {list.length > 0 && <span className="count-badge" aria-label={`${list.length} unmapped`}>{list.length}</span>}</>} icon="link" sub={snap ? "Contractor and department values in the SQL snapshots that match no account or department mapping. Their rows are left out until mapped. Matching is exact." : "Visits with these codes are left out until mapped."} id="unmapped">
+      {!list.length ? <Empty title={snap ? "All source values are mapped." : "All Dotcare codes are mapped."} icon="checkCircle" /> : (
         <div className="tw"><table className="dt" data-unmapped-settings>
-          <thead><tr><th>Dotcare code</th><th>Kind</th><th className="n">Visits left out</th><th>Map to</th><th></th></tr></thead>
+          <thead><tr><th>{snap ? "Source value" : "Dotcare code"}</th><th>Kind</th><th className="n">{snap ? "Rows left out" : "Visits left out"}</th><th>Map to</th><th></th></tr></thead>
           <tbody>{list.map((u) => {
             const k = u.codeType + "|" + u.code, opts = options(u);
             return (
@@ -144,13 +142,8 @@ function Section({ sec }: { sec: SectionDef }) {
     const mappings = s.buMappings.filter(m => m.businessUnitId === b.id);
     return (mappings.length ? mappings : [undefined]).filter(m => matches(m?.active, b.name, m?.dotcareCode ?? "")).map(m => ({ b, m }));
   });
-  const departments = c.data.depts.flatMap(d => {
-    const mappings = s.departmentMappings.filter(m => m.departmentId === d.id);
-    return (mappings.length ? mappings : [undefined])
-      .filter(m => matches(m?.active, d.name, m?.dotcareCode ?? "", m ? GROUP_LABEL[m.limitGroup] : ""))
-      .map(m => ({ d, m }));
-  });
-  const units = s.careUnits.filter(u => matches(u.active, u.name, u.dotcareCode, c.names.dept(u.departmentId)));
+  const departments = s.departmentMappings.filter(m => matches(m.active, m.name, m.dotcareCode, GROUP_LABEL[m.limitGroup]));
+  const units = s.careUnits.filter(u => matches(u.active, u.name, u.dotcareCode, GROUP_LABEL[u.limitGroup]));
   const types = s.actionTypes.filter(t => matches(t.active, t.name, t.owner));
   const counts: Record<string, number> = { accounts: accounts.length, bus: bus.length, depts: departments.length + units.length, types: types.length };
   const E = ({ on }: { on: () => void }) => <td className="n"><Button size="xs" icon="edit" onClick={on}>Edit</Button></td>;
@@ -166,12 +159,12 @@ function Section({ sec }: { sec: SectionDef }) {
   return (
     <>
       <PageHead eyebrow="System settings" title={sec.title} sub={sec.note}>{add[tab]}</PageHead>
-      <Card title={tab === "depts" ? "Departments" : undefined} icon={tab === "depts" ? "layers" : undefined} sub={tab === "depts" ? "Dotcare department code and the limit group its charges count toward." : undefined}>
+      <Card title={tab === "depts" ? "Departments" : undefined} icon={tab === "depts" ? "layers" : undefined} sub={tab === "depts" ? "Department code from the source and the limit group its charges count toward." : undefined}>
         {tab in counts && <>
           <div className="toolbar">
             <SearchBox placeholder="Search this section" value={filter.query} onChange={query => update({ query })} />
             <Select label="Status" value={filter.status} onChange={status => update({ status })}
-              options={([["all", "All statuses"], ["active", "Active"], ["inactive", "Inactive"]] as [string, string][]).concat(tab === "bus" || tab === "depts" ? [["missing", "Not mapped"]] : [])} />
+              options={([["all", "All statuses"], ["active", "Active"], ["inactive", "Inactive"]] as [string, string][]).concat(tab === "bus" ? [["missing", "Not mapped"]] : [])} />
             <span className="note grow" role="status">{counts[tab]} records</span>
           </div>
           {!counts[tab] && <Empty title="No matching records">Clear the search or change the status filter.</Empty>}
@@ -183,12 +176,13 @@ function Section({ sec }: { sec: SectionDef }) {
           <table className="dt"><thead><tr><th>Business unit</th><th>Source</th><th>Dotcare BU code</th><th>Mapping active</th><th></th></tr></thead>
             <tbody>{bus.map(({ b, m }) => m ? <tr key={m.id}><td><b>{b.name}</b></td><td className="note">Dataverse · businessunit</td><td className="code">{m.dotcareCode}</td><td>{active(m.active)}</td><E on={() => setForm(<BuMappingForm rec={m} onClose={close} />)} /></tr> : <tr key={b.id}><td><b>{b.name}</b></td><td className="note">Dataverse · businessunit</td><td><Chip tone="warn" sm>No Dotcare code</Chip></td><td>—</td><td></td></tr>)}</tbody></table>)}
         {tab === "depts" && table(departments.length > 0,
-          <table className="dt"><thead><tr><th>Department</th><th>Dotcare department code</th><th>Limit group</th><th>Counted per</th><th>Active</th><th></th></tr></thead>
-            <tbody>{departments.map(({ d, m }) => <tr key={m?.id ?? d.id}><td><b>{d.name}</b><span className="sub">Dataverse · cr603_chklist_departments</span></td><td className={m ? "code" : ""}>{m ? m.dotcareCode : <Chip tone="warn" sm>Not mapped</Chip>}</td><td>{m ? GROUP_LABEL[m.limitGroup] : "—"}</td><td>{m ? (GROUP_UNIT[m.limitGroup] === "night" ? "Patient-night" : "Unique patient") : "—"}</td><td>{m ? active(m.active) : "—"}</td><td className="n"><Button size="xs" icon="edit" onClick={() => setForm(m ? <DepartmentMappingForm rec={m} onClose={close} /> : <DepartmentMappingForm departmentId={d.id} onClose={close} />)}>{m ? "Edit" : "Map"}</Button></td></tr>)}</tbody></table>)}
+          <table className="dt" data-departments><thead><tr><th>Department</th><th>Department code</th><th>Limit group</th><th>Counted per</th><th>Active</th><th></th></tr></thead>
+            <tbody>{departments.map((m) => <tr key={m.id}><td><b>{m.name}</b></td><td className="code">{m.dotcareCode}</td><td>{GROUP_LABEL[m.limitGroup]}</td><td>{GROUP_UNIT[m.limitGroup] === "night" ? "Patient-night" : "Unique patient"}</td><td>{active(m.active)}</td><E on={() => setForm(<DepartmentMappingForm rec={m} onClose={close} />)} /></tr>)}</tbody></table>)}
         {tab === "types" && table(types.length > 0,
           <table className="dt"><thead><tr><th>Name</th><th>Owner team</th><th>Scope fields</th><th>Direction</th><th className="n">Due days</th><th>Active</th><th></th></tr></thead>
             <tbody>{types.map((t) => <tr key={t.id}><td><b>{t.name}</b></td><td>{t.owner}</td><td>{t.scope.map((k) => FIELD[k]).join(", ") || "—"}</td><td>{t.direction}</td><td className="n">{t.dueDays}</td><td>{active(t.active)}</td><E on={() => setForm(<TypeForm rec={t} onClose={close} />)} /></tr>)}</tbody></table>)}
-        {tab === "feed" && <div>
+        {tab === "feed" && c.source === "snapshot" && <SnapshotFeed />}
+        {tab === "feed" && c.source !== "snapshot" && <div>
           <div className="kpis"><Kpi label="Last refresh" value={`${shortDay(c.asof)}, 23:00`} icon="refresh" sub="Simulated Dotcare feed" /><Kpi label="Backfill" value={bf ? "Loaded" : "Not used"} icon="database" sub={bf ? `${shortDay(bf[0])} to ${shortDay(bf[1])}` : "Teaching data set"} /><Kpi label="Charge lines in feed" value={int(q.total)} icon="doc" sub="All days in this data set" /><Kpi label="Left out: unmapped codes" value={int(q.unmappedLines)} icon="link" tone={q.unmappedLines ? "warn" : "ok"} sub={`SAR ${int(q.unmappedCharge)} not counted until mapped`} /></div>
           <h3 style={{ margin: "16px 0 8px", fontSize: 15 }}>Data-quality counters</h3>
           <div className="tw"><table className="dt compact" data-quality><thead><tr><th>Check</th><th className="n">Lines</th><th>How it is treated</th></tr></thead>
@@ -198,12 +192,38 @@ function Section({ sec }: { sec: SectionDef }) {
       </Card>
       {tab === "depts" && (
         <Card title="Care units" sub="Each charge line carries its unit code. INP and ICU charges are attributed by this code, never inferred from the amount." icon="bed">
-          {units.length ? <div className="tw"><table className="dt" data-units><thead><tr><th>Unit</th><th>Dotcare unit code</th><th>Department</th><th>Limit group</th><th>Active</th><th></th></tr></thead>
-            <tbody>{units.map((u) => { const gg = s.departmentMappings.find((m) => m.active && m.departmentId === u.departmentId)?.limitGroup; return <tr key={u.id}><td><b>{u.name}</b></td><td className="code">{u.dotcareCode}</td><td>{c.names.dept(u.departmentId)}</td><td>{gg ? `${GROUP_LABEL[gg]} · ${per(gg)}` : <Chip tone="warn" sm>Department not mapped</Chip>}</td><td>{active(u.active)}</td><E on={() => setForm(<CareUnitForm rec={u} onClose={close} />)} /></tr>; })}</tbody></table></div>
+          {units.length ? <div className="tw"><table className="dt" data-units><thead><tr><th>Unit</th><th>Dotcare unit code</th><th>Limit group</th><th>Active</th><th></th></tr></thead>
+            <tbody>{units.map((u) => <tr key={u.id}><td><b>{u.name}</b></td><td className="code">{u.dotcareCode}</td><td>{`${GROUP_LABEL[u.limitGroup]} · ${per(u.limitGroup)}`}</td><td>{active(u.active)}</td><E on={() => setForm(<CareUnitForm rec={u} onClose={close} />)} /></tr>)}</tbody></table></div>
             : <Empty title="No matching care units">Clear the search or change the status filter.</Empty>}
         </Card>
       )}
       {form}
     </>
+  );
+}
+
+/** Data feed section on SQL snapshot data: what was loaded and how each case is treated. */
+function SnapshotFeed() {
+  const c = useData(), i = c.snap!;
+  const last = i.dates.length ? i.dates[i.dates.length - 1] : null;
+  const missing = Array.from({ length: i.maxDay }, (_, k) => k + 1).filter((d) => !i.snapshotDays.includes(d));
+  return (
+    <div data-snapshot-feed>
+      <div className="kpis">
+        <Kpi label="Latest snapshot" value={last ? shortDay(isoToDay(last)) : "None"} icon="refresh" sub={c.snapKind === "dataverse" ? "DataDate in Dataverse" : "Test copy"} />
+        <Kpi label="Snapshot days" value={int(i.dates.length)} icon="calendar" sub={missing.length ? `No snapshot on ${missing.map(shortDay).join(", ")}` : "One for every day so far"} tone={missing.length ? "warn" : "ok"} />
+        <Kpi label="Summary rows used" value={int(i.summaryRows)} icon="doc" sub="One per DataDate, contractor and department" />
+        <Kpi label="Details of the as-of day" value={c.detail.loading ? "Loading" : int(c.detail.all.length)} icon="database" sub={c.detail.date ? `DataDate ${shortDay(isoToDay(c.detail.date))}` : "No snapshot yet"} />
+      </div>
+      <h3 style={{ margin: "16px 0 8px", fontSize: 15 }}>How the snapshots are read</h3>
+      <div className="tw"><table className="dt compact" data-quality><thead><tr><th>Check</th><th className="n">Rows</th><th>How it is treated</th></tr></thead>
+        <tbody>{([
+          ["DataDate loaded more than once", i.duplicates + c.detail.duplicates, "The copy loaded last is used; older copies are ignored."],
+          ["Contractor or department not mapped", c.unmapped.codes.reduce((a, u) => a + u.visits, 0), "Left out and listed under Unmapped source values."],
+          ["INP or ICU rows", i.unsupported.reduce((a, u) => a + u.rows, 0), "Not used: INP and ICU are limited per patient-night, and the source has no patient-nights yet."],
+          ["Days without a snapshot", missing.length, "The change between the snapshots before and after is spread evenly over the days in between."],
+        ] as [string, number, string][]).map((r) => <tr key={r[0]}><td>{r[0]}</td><td className="n"><b>{int(r[1])}</b></td><td>{r[2]}</td></tr>)}</tbody></table></div>
+      <p className="note" style={{ marginTop: 8 }}>The source has no business unit, so its figures are shown for "All hospitals" and judged against rules for all business units.{i.merged.length ? ` Several source departments are counted in one limit group (${i.merged.join("; ")}): their patients are added, so a patient in both may count twice.` : ""}</p>
+    </div>
   );
 }

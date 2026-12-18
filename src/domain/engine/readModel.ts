@@ -9,7 +9,7 @@
 import { DIM } from "../calendar";
 import { GROUP_UNIT } from "../constants";
 import type { ChargeLine, DotcareFeed, LimitGroup, NightStay, Setup, Visit } from "../types";
-import { buildResolver } from "./mapping";
+import { buildResolver, unitResolver } from "./mapping";
 
 export type VT = "E" | "F" | "R" | "I" | "C";
 export const VT_LABEL: Record<VT, string> = { E: "OPD examination", F: "OPD follow-up", R: "ER", I: "INP", C: "ICU" };
@@ -132,7 +132,7 @@ export function finishIndex(x: RuleIndex): RuleIndex {
 
 /** Resolve the feed through Setup and build every rule index. */
 export function buildReadModel(feed: DotcareFeed, setup: Setup, planLines: ChargeLine[] = []): ReadModel {
-  const r = buildResolver(setup);
+  const r = buildResolver(setup), unitOf = unitResolver(feed.nights);
   const visits = new Map(feed.visits.map((v) => [v.id, v] as const));
   const q: DataQuality = { total: feed.lines.length, noAccount: 0, noDoctor: 0, noDiagnosis: 0, negative: 0, duplicate: 0, cancelled: 0, credit: 0, unmappedLines: 0, unmappedCharge: 0 };
   const idx = new Map<string, RuleIndex>();
@@ -157,14 +157,15 @@ export function buildReadModel(feed: DotcareFeed, setup: Setup, planLines: Charg
       if (l.status === "credit") q.credit++;
     }
     if (!l.accountCode) return;
-    const acct = r.account.get(l.accountCode), bu = r.bu.get(l.buCode), unit = r.unit.get(l.unitCode);
+    const unitCode = unitOf(l);
+    const acct = r.account.get(l.accountCode), bu = r.bu.get(l.buCode), unit = r.unit.get(unitCode);
     if (!acct || !bu || !unit) {
       if (!plan) { q.unmappedLines++; q.unmappedCharge += l.amount; }
       return;
     }
     const group = unit.group, x = get(acct.id, bu, group);
     const u = GROUP_UNIT[group] === "night" ? l.patientId + "@" + l.day : l.patientId;
-    x.lines.push({ ...l, vt: vtOf(visits.get(l.visitId), group), u, group, plan });
+    x.lines.push({ ...l, unitCode, vt: vtOf(visits.get(l.visitId), group), u, group, plan });
   });
   feed.nights.forEach((n) => {
     const acct = r.account.get(n.accountCode), bu = r.bu.get(n.buCode), unit = r.unit.get(n.unitCode);

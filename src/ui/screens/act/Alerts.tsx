@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { fmtDay, fmtISO, iso, shortDay } from "../../../domain/calendar";
-import { ALERT_EXPLAIN, ALERT_LABEL, ALERT_TYPES, FIELD, GROUP_LABEL, isExpected, SUBSCRIPTION_TYPE_LABEL, valName } from "../../../domain/constants";
+import { ALERT_EXPLAIN, ALERT_LABEL, ALERT_TYPES, FIELD, GROUP_LABEL, GROUP_UNIT, isExpected, SUBSCRIPTION_TYPE_LABEL, valName } from "../../../domain/constants";
 import { pathText } from "../../../domain/engine/drill";
 import { peopleFor, subscriptionsFor } from "../../../domain/engine/alerts";
 import { avg, int, pct } from "../../../domain/format";
@@ -186,12 +186,12 @@ function AlertDetail({ a }: { a: Alert }) {
             <dt>Trigger</dt><dd>{a.trigger}</dd>
             <dt>Used %</dt><dd>{pct(a.util)}</dd>
             {exp && <><dt>Forecast used %</dt><dd>{pct(a.projUtil)}</dd></>}
-            <dt>Limit rule</dt><dd>{rule ? `${rule.id} · SAR ${avg(rule.limit)} ${rule.metric === "night" ? "per patient-night" : "per unique patient"}` : a.ruleId}</dd>
+            <dt>Limit rule</dt><dd>{rule ? `${rule.id} · SAR ${avg(rule.limit)} ${GROUP_UNIT[rule.group] === "night" ? "per patient-night" : "per unique patient"}` : a.ruleId}</dd>
             <dt>Acknowledge</dt><dd>{k ? <span className="ack-done">✓ {k.by} · {shortDay(k.day)}</span> : <Chip tone="info" sm>Open</Chip>}</dd>
           </dl>
         </Card>
         <Card title="Sent to" icon="send" sub={`${d.text}, through Alert subscriptions. Messages carry no patient details.`}>
-          {!d.subs.length ? <Empty title="No subscription covers this alert" icon="users">{c.perms.editSetup ? "Add one in Settings › Alert subscriptions." : "The Insurance Admin sets this up in Alert subscriptions."}</Empty> : (
+          {!d.subs.length ? <Empty title="No subscription covers this alert" icon="users">{c.perms.editSetup ? "Add one in Settings › Alert subscriptions." : "An Admin sets this up in Alert subscriptions."}</Empty> : (
             <div className="tw"><table className="dt compact" data-alert-recipients><thead><tr><th>People</th><th>Subscription</th></tr></thead>
               <tbody>{d.subs.map((s) => <tr key={s.id}><td>{peopleFor(s, c.people, !!a.scope?.doc).map((p) => <div key={p.id}><b>{p.name}</b></div>)}{s.teamsLink && <span className="sub">+ Teams chat or channel</span>}</td><td>{SUBSCRIPTION_TYPE_LABEL[s.type]}<span className="sub">{s.id} · {s.sendWhen.map((w) => (w === "warning" ? "Warning" : "Over limit")).join(", ")}</span></td></tr>)}</tbody></table></div>
           )}

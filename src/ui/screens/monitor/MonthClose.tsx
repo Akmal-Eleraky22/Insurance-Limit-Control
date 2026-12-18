@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { fmtDay } from "../../../domain/calendar";
-import { GROUP_LABEL, LIMIT_GROUPS } from "../../../domain/constants";
+import { GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS } from "../../../domain/constants";
 import { evaluate, ruleOnDay } from "../../../domain/engine/limits";
 import { ruleKey } from "../../../domain/engine/readModel";
 import { avg, int, sar } from "../../../domain/format";
@@ -17,7 +17,7 @@ export function MonthClose() {
       const r = ruleOnDay(c.data.setup, a.id, b.id, g, c.asof);
       if (!r) return;
       const e = evaluate(c.indexOf(ruleKey(a.id, b.id, g)), r, c.asof, c.data.setup.general.forecastMethod);
-      rows.push({ name: `${a.name} · ${b.name} · ${GROUP_LABEL[g]}`, unit: r.metric, count: e.N, charge: e.C, average: e.avg, limit: r.limit, ceiling: e.ceiling, loss: e.loss, status: e.status });
+      rows.push({ name: `${a.name} · ${b.name} · ${GROUP_LABEL[g]}`, unit: GROUP_UNIT[r.group], count: e.N, charge: e.C, average: e.avg, limit: r.limit, ceiling: e.ceiling, loss: e.loss, status: e.status });
     })));
     return rows;
   }, [c.data.setup, c.data.bus, c.indexOf, c.asof]);

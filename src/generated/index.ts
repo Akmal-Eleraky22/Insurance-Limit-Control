@@ -6,6 +6,14 @@
 // Models
 export * as BusinessunitsModel from './models/BusinessunitsModel';
 export * as CommonModels from './models/CommonModels';
+export * as Ilc_chargeperuniquepatientdetailsesModel from './models/Ilc_chargeperuniquepatientdetailsesModel';
+export * as Ilc_chargeperuniquepatientsModel from './models/Ilc_chargeperuniquepatientsModel';
+export * as SystemusersModel from './models/SystemusersModel';
+export * as TeamsModel from './models/TeamsModel';
 
 // Services
 export * from './services/BusinessunitsService';
+export * from './services/Ilc_chargeperuniquepatientdetailsesService';
+export * from './services/Ilc_chargeperuniquepatientsService';
+export * from './services/SystemusersService';
+export * from './services/TeamsService';

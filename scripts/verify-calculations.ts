@@ -15,10 +15,17 @@ import { mkRule } from "../src/data/mock/seedSetup";
 import { filterLines, totals } from "../src/domain/engine/drill";
 import { evaluate, ruleOnDay, calculateInpAverage, calculateIcuAverage, calculateOpdErAverage } from "../src/domain/engine/limits";
 import { buildCodeRegistryForTest, validateDotcareCode, unmappedCheck } from "./testHelpers";
+import { unitResolver } from "../src/domain/engine/mapping";
 import { buildReadModel, ruleKey, staySummaries } from "../src/domain/engine/readModel";
 import { assess, mix, planningModel, stockBySpecialty } from "../src/domain/engine/recovery";
 import { simulateExecution } from "../src/domain/engine/execution";
 import { ALERT_LABEL, GROUP_LABEL } from "../src/domain/constants";
+import { ILC_ROLE_NAMES, roleFromDataverseRoles } from "../src/domain/securityRoles";
+import { permsFor } from "../src/domain/permissions";
+import { buildSnapshotModel, detailCut, detailTotals, detailValues, filterDetails, latestLoad, normalizeDataDate, resolveDetails, roundingTolerance, snapshotDateOn, SOURCE_BU } from "../src/domain/engine/snapshots";
+import { createTestSnapshots, TEST_SNAPSHOT_GAP_DAY, TEST_SNAPSHOT_STALE_DAY } from "../src/data/mock/testSnapshots";
+import { snapshotSetup } from "../src/data/mock/mockRepositories";
+import { DIM, iso } from "../src/domain/calendar";
 
 let failed = 0;
 const check = (name: string, ok: boolean, detail = "") => {
@@ -29,8 +36,38 @@ const near = (a: number | null | undefined, b: number, eps = 0.005) => a != null
 
 /* ---------- Pure formulas ---------- */
 check("OPD+ER average = charges ÷ unique patients", near(calculateOpdErAverage(12000, 10), 1200));
+check("Data model 17 Dec example: OPD & ER 1,586,245 ÷ 1,635 = 970.18", near(calculateOpdErAverage(1586245, 1635), 970.18, 0.005));
+{
+  // Data model 17 Dec, answer 1: a charge without a unit counts in the unit where the patient slept that night.
+  const night = (id: string, unitCode: string, day: number) => ({ id, visitId: "V1", patientId: "P1", accountCode: "A", buCode: "B", unitCode, day });
+  const unitOf = unitResolver([night("N1", "INP-W1", 3), night("N2", "ICU-01", 4), night("N3", "ICU-01", 5)]);
+  check("Unit fallback: the unit on the charge line wins", unitOf({ unitCode: "INP-W2", visitId: "V1", day: 4 }) === "INP-W2");
+  check("Unit fallback: no unit → night stay of the same visit and day", unitOf({ unitCode: "", visitId: "V1", day: 3 }) === "INP-W1" && unitOf({ unitCode: "", visitId: "V1", day: 4 }) === "ICU-01");
+  check("Unit fallback: discharge day → unit of the last night", unitOf({ unitCode: "", visitId: "V1", day: 6 }) === "ICU-01");
+  check("Unit fallback: no night that day, not the discharge day → no unit (left out)", unitOf({ unitCode: "", visitId: "V1", day: 8 }) === "" && unitOf({ unitCode: "", visitId: "V9", day: 3 }) === "");
+}
 check("INP average example: 10,000 ÷ 4 nights = 2,500", near(calculateInpAverage(10000, 4), 2500));
 check("ICU average example: 1,020,000 ÷ 150 nights = 6,800", near(calculateIcuAverage(1020000, 150), 6800));
+
+/* ---------- Dataverse security roles → app role and permissions ---------- */
+{
+  const A = ILC_ROLE_NAMES.admin, U = ILC_ROLE_NAMES.analyst, V = ILC_ROLE_NAMES.viewer;
+  check("Roles: exact names", A === "Insurance Limit Control - Admin" && U === "Insurance Limit Control - User" && V === "Insurance Limit Control - View Only");
+  check("Roles: Admin + User → Admin", roleFromDataverseRoles([U, A]) === "admin");
+  check("Roles: User + View Only → User", roleFromDataverseRoles([V, U]) === "analyst");
+  check("Roles: View Only alone → View only", roleFromDataverseRoles([V, "Basic User"]) === "viewer");
+  check("Roles: no Insurance Limit Control role → none", roleFromDataverseRoles(["System Administrator", "Basic User"]) === "none" && roleFromDataverseRoles([]) === "none");
+  check("Roles: similar names do not match", roleFromDataverseRoles(["Insurance Limit Control - Admins", "Insurance Limit Control Admin", "ILC - Admin"]) === "none");
+  check("Roles: spaces and case tolerated", roleFromDataverseRoles(["  insurance limit control -  view only "]) === "viewer");
+  const pa = permsFor("admin"), pu = permsFor("analyst"), pv = permsFor("viewer"), pn = permsFor("none");
+  const settings = ["rules", "subscriptions", "settings", "activity", "mapping"];
+  check("Perms Admin: Monitor + Settings, every change", ["overview", "status", "drill", "alerts", ...settings].every((x) => pa.screens.includes(x as never)) && pa.editSetup && pa.ack && pa.createAction);
+  check("Perms User: Monitor, acknowledge and actions, no Settings", ["overview", "status", "drill", "alerts"].every((x) => pu.screens.includes(x as never)) && !settings.some((x) => pu.screens.includes(x as never)) && !pu.editSetup && pu.ack && pu.createAction);
+  check("Perms View only: Monitor read only, doctor rows", ["overview", "status", "drill", "alerts"].every((x) => pv.screens.includes(x as never)) && !settings.some((x) => pv.screens.includes(x as never)) && !pv.editSetup && !pv.ack && !pv.createAction && !pv.team && !pv.editPlan && !pv.approvePlan && !pv.closeMonth && !pv.doneTasks && !pv.requestNextMonth && !pv.flex && pv.cuts.includes("doc"));
+  check("Perms View only: later-phase screens never", permsFor("viewer", true).screens.length === 4);
+  check("Perms none: nothing", pn.screens.length === 0 && permsFor("none", true).screens.length === 0 && !pn.editSetup && !pn.ack && !pn.createAction && pn.tabs.length === 0);
+  check("Perms: unknown role id is nothing", permsFor("someone").screens.length === 0 && !permsFor("someone").ack);
+}
 
 /* ---------- T1: OPD & ER shared limit ---------- */
 {
@@ -141,6 +178,80 @@ check("ICU average example: 1,020,000 ÷ 150 nights = 6,800", near(calculateIcuA
       specs: Object.fromEntries(pm.options.map((o) => [o.name, { net: o.net, slotRate: o.capacity / pm.left, avg: o.avg }])) }], pros, 31);
     console.log(`Execution to day 31: attendees=${ex.attendees.length} committed left=${JSON.stringify(ex.committed)}`);
     check("Execution: attendees never exceed approved targets", ex.attendees.length <= z.n);
+
+    /* ---------- SQL snapshots (Charge Per Unique Patient) ---------- */
+    {
+      check("DataDate: plain date kept", normalizeDataDate("2026-12-16") === "2026-12-16");
+      check("DataDate: KSA midnight (21:00Z the day before) → intended date", normalizeDataDate("2026-12-15T21:00:00Z") === "2026-12-16");
+      check("DataDate: UTC midnight kept", normalizeDataDate("2026-12-16T00:00:00Z") === "2026-12-16");
+      check("DataDate: empty or invalid → null", normalizeDataDate("") === null && normalizeDataDate("not a date") === null);
+
+      const snapRepo = createTestSnapshots(feed, s, ["Bupa"]);
+      const summary = await snapRepo.loadSummary(iso(1), iso(DIM));
+      const sset = snapshotSetup();
+      const { model, info } = buildSnapshotModel(summary, sset);
+      check("Snapshots: the older copy of the reloaded day is ignored", info.duplicates === 1, `${info.duplicates}`);
+      check("Snapshot setup: Bupa is the only account, with rules for Bupa only", sset.accounts.map((a) => a.name).join() === "Bupa" && sset.rules.every((r) => r.accountId === "acc-bupa"));
+      check("Snapshots test copy: only Bupa rows", summary.every((r) => r.contractor === "Bupa") && summary.length > 0);
+      check("Snapshots: no snapshot on the gap day", !info.snapshotDays.includes(TEST_SNAPSHOT_GAP_DAY) && info.maxDay === feed.maxDay, `max ${info.maxDay}`);
+      check("Snapshots: every contractor and department mapped", info.unmapped.length === 0 && info.unsupported.length === 0, JSON.stringify(info.unmapped.map((u) => u.code)));
+      check("Snapshots: data date for the gap day = the day before", snapshotDateOn(info, TEST_SNAPSHOT_GAP_DAY) === iso(TEST_SNAPSHOT_GAP_DAY - 1));
+
+      // Independent count from the patient-level lines: Bupa OPD & ER, all business units together.
+      const bupaLines = [...rm.idx.values()].filter((x) => x.accountId === "acc-bupa" && x.group === "OPD_ER").flatMap((x) => x.lines.filter((l) => !l.plan));
+      const truth = (d: number) => {
+        const ls = bupaLines.filter((l) => l.day <= d);
+        return { N: new Set(ls.filter((l) => l.status === "active").map((l) => l.patientId)).size, C: ls.reduce((a, l) => a + l.amount, 0) };
+      };
+      const bx = model.idx.get(ruleKey("acc-bupa", SOURCE_BU.id, "OPD_ER"));
+      const brule = ruleOnDay(sset, "acc-bupa", SOURCE_BU.id, "OPD_ER", 17)!;
+      check("Snapshots: Bupa OPD & ER rule found for All business units", !!bx && !!brule);
+      let bad: string[] = [];
+      info.snapshotDays.forEach((d) => {
+        const e = evaluate(bx, brule, d), t = truth(d);
+        if (e.N !== t.N || Math.abs(e.C - t.C) > 0.01) bad.push(`day ${d}: ${e.N}/${e.C.toFixed(0)} vs ${t.N}/${t.C.toFixed(0)}`);
+      });
+      check("Snapshots: N and C equal the patient-level distinct count on every snapshot day", bad.length === 0, bad.slice(0, 3).join("; "));
+      const st = evaluate(bx, brule, TEST_SNAPSHOT_STALE_DAY), stT = truth(TEST_SNAPSHOT_STALE_DAY);
+      check("Snapshots: the reloaded day uses the latest load, not the older half copy", st.N === stT.N && near(st.C, stT.C, 0.01));
+      const g0 = evaluate(bx, brule, TEST_SNAPSHOT_GAP_DAY - 1), g1 = evaluate(bx, brule, TEST_SNAPSHOT_GAP_DAY), g2 = evaluate(bx, brule, TEST_SNAPSHOT_GAP_DAY + 1);
+      check("Snapshots: gap day lies between its neighbours (whole patients)", g1.N >= g0.N && g1.N <= g2.N && Number.isInteger(g1.N) && g1.C >= g0.C - 0.01 && g1.C <= g2.C + 0.01,
+        `${g0.N}→${g1.N}→${g2.N}`);
+      check("Snapshots: daily patient steps are whole numbers", bx!.newN.every((n) => Number.isInteger(n)));
+
+      // Details: charges add up to the summary; averages only for a single source row.
+      const det = await snapRepo.loadDetails(iso(17));
+      const resolved = resolveDetails(det, sset);
+      const bl = resolved.lines.filter((l) => l.accountId === "acc-bupa" && l.group === "OPD_ER");
+      const dt = detailTotals(bl), e17 = evaluate(bx, brule, 17);
+      check("Details: Bupa charges add up to the summary charge", Math.abs(dt.charge - e17.C) < 0.01, `${dt.charge.toFixed(0)} vs ${e17.C.toFixed(0)}`);
+      check("Details: OPD + ER split adds up", Math.abs(dt.byVt.E + dt.byVt.R - dt.charge) < 0.01 && dt.byVt.R > 0 && dt.byVt.E > 0);
+      check("Details: nothing unmapped", resolved.unmapped.length === 0, resolved.unmapped.map((u) => u.code).join(", "));
+      check("Details: no snapshot on the gap day → no detail rows", (await snapRepo.loadDetails(iso(TEST_SNAPSHOT_GAP_DAY))).length === 0);
+      const bySpec = detailCut(bl, "spec", brule.limit);
+      check("Details: specialty cut charges sum to the total", Math.abs(bySpec.reduce((a, r) => a + r.charge, 0) - dt.charge) < 0.01);
+      check("Details: multi-row groups give no average or status", bySpec.filter((r) => r.rows > 1).every((r) => !r.exact && r.avg === null && r.contribution === null));
+      const bySvc = detailCut(filterDetails(bl, { spec: bySpec[0].v, doc: detailValues(filterDetails(bl, { spec: bySpec[0].v }), "doc")[0] }), "svc", brule.limit);
+      const one = bySvc.find((r) => r.exact && r.n > 0);
+      check("Details: single-row group average = charge ÷ unique patients", !!one && near(one.avg, one.charge / one.n) && near(one.contribution, one.charge - brule.limit * one.n, 0.01));
+
+      // Details are not unique on their values (seen in the real data): keep such rows; drop only an older load.
+      const twin = (id: string, charge: number, createdOn: string) => ({ ...det[0], id, charge, createdOn });
+      const loads = latestLoad([twin("a", 136, "2026-12-18T01:46:00Z"), twin("b", 340, "2026-12-18T01:47:00Z"), twin("old", 999, "2026-12-17T22:00:00Z")]);
+      check("Details: rows with the same values in one load are all kept", loads.kept.map((r) => r.id).sort().join(",") === "a,b" && loads.duplicates === 1, loads.kept.map((r) => r.id).join(","));
+      check("Details: rounding tolerance is half a unit per row", roundingTolerance(2971) === 1485.5 && roundingTolerance(0) === 1);
+
+      // Unmapped contractor and a night-unit department are reported, not counted.
+      const extra = [
+        { ...summary[0], id: "X1", contractor: "Unknown Insurer", createdOn: "2026-12-30T10:00:00Z" },
+        { ...summary[0], id: "X2", department: "ICU", createdOn: "2026-12-30T10:00:00Z" },
+      ];
+      const sset2 = snapshotSetup();
+      sset2.departmentMappings = sset2.departmentMappings.concat([{ id: "DM-ICU", name: "ICU", dotcareCode: "ICU", limitGroup: "ICU", active: true }]);
+      const m2 = buildSnapshotModel(summary.concat(extra), sset2).info;
+      check("Snapshots: unmapped contractor is listed", m2.unmapped.some((u) => u.codeType === "Account" && u.code === "Unknown Insurer"));
+      check("Snapshots: patient-night groups are left out and reported", m2.unsupported.some((u) => u.group === "ICU" && u.rows === 1));
+    }
 
     console.log(failed ? `\n${failed} check(s) failed` : "\nAll checks passed");
     process.exit(failed ? 1 : 0);

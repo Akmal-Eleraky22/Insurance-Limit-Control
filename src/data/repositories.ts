@@ -6,30 +6,42 @@
  * Every method is async so the mock behaves like the real data layer.
  */
 import type {
-  Acknowledgement, Action, ActivityEntry, BusinessUnit, NextMonthRequest, Department, DotcareFeed, DuplicateCodeAttempt, MonthCloseSnapshot,
-  Notification, Operations, Person, PlanState, Prospect, RescheduleItem, RoleKey, Setup,
+  Acknowledgement, Action, ActivityEntry, BusinessUnit, NextMonthRequest, DotcareFeed, DuplicateCodeAttempt, MonthCloseSnapshot,
+  Notification, Operations, Person, PlanState, Prospect, RescheduleItem, RoleKey, Setup, SnapshotDetailRow, SnapshotSummaryRow,
 } from "../domain/types";
 
 /** Existing Dataverse tables: Business Unit (`businessunit`) and Departments. Read only for this app. */
 export interface ReferenceDataRepository {
   listBusinessUnits(): Promise<BusinessUnit[]>;
-  listDepartments(): Promise<Department[]>;
   /** People who can receive alerts and summaries (Dataverse system users, with their security role). */
   listPeople(): Promise<Person[]>;
 }
 
 /**
- * The signed-in user and their security role. Phase 2: read from Dataverse (systemuser and its security roles).
- * `testTools` is true only on mock data, where the Test tools menu may switch role and data set.
+ * The signed-in user and their app role.
+ * In the Power Apps host: read from Dataverse (systemuser, its security roles and its teams' roles), see
+ * src/data/dataverse/userDataverse.ts. Outside the host: a mock Admin, and Test tools may switch role.
+ * `testTools` is true only outside the host. It must never be true for a user read from Dataverse.
  */
+export interface CurrentUser {
+  id: string;
+  name: string;
+  role: RoleKey;
+  buId?: string;
+  testTools: boolean;
+  /** Insurance Limit Control roles found on the Dataverse user (highest first). Empty on mock data. */
+  dataverseRoles?: string[];
+  /** Whether the roles could be read. ok=false: role is "none" and `reason` says why. */
+  roleCheck?: { ok: boolean; reason: string };
+}
 export interface UserRepository {
-  currentUser(): Promise<{ id: string; name: string; role: RoleKey; buId?: string; testTools: boolean }>;
+  currentUser(): Promise<CurrentUser>;
 }
 
 /** Collections in Setup that hold records with an `id`. */
 export type SetupCollection = "accounts" | "buMappings" | "departmentMappings" | "careUnits" | "rules" | "subscriptions" | "actionTypes";
 /** Single-value settings. */
-export type SetupSingleton = "defaults" | "general" | "flagMessages";
+export type SetupSingleton = "defaults" | "general";
 
 /**
  * Insurance settings (tables being created). Feature map:
@@ -48,6 +60,18 @@ export interface SetupRepository {
 /** Dotcare feed: patients, visits, charges (with unit code), night stays and appointments. Read only. */
 export interface DotcareFeedRepository {
   loadMonth(): Promise<DotcareFeed>;
+}
+
+/**
+ * Charge Per Unique Patient snapshots, loaded daily from SQL by a Dataflow. Read only.
+ *   loadSummary  every summary row with a DataDate between `from` and `to` (yyyy-mm-dd, inclusive)
+ *   loadDetails  the detail rows of one DataDate (about 3,000 rows a day, so they are read one date at a time)
+ */
+export interface ChargeSnapshotRepository {
+  /** "dataverse" for the real tables, "test" for the stand-in built from the demo data. */
+  readonly kind: "dataverse" | "test";
+  loadSummary(from: string, to: string): Promise<SnapshotSummaryRow[]>;
+  loadDetails(dataDate: string): Promise<SnapshotDetailRow[]>;
 }
 
 /** System-created and user-created operational records (feature 30-35, 50). */
@@ -76,6 +100,7 @@ export interface Repositories {
   user: UserRepository;
   setup: SetupRepository;
   feed: DotcareFeedRepository;
+  snapshots: ChargeSnapshotRepository;
   operations: OperationsRepository;
   planning: PlanningRepository;
 }

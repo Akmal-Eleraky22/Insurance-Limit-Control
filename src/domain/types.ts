@@ -27,16 +27,10 @@ export type LimitStatus = "nodata" | "green" | "amber" | "red";
 export type ForecastMethod = "trailing7" | "monthToDate";
 
 /* ------------------------------------------------------------------ */
-/* Shared lists (Business Unit and Department are existing tables)     */
+/* Shared list (Business Unit is an existing table)                     */
 /* ------------------------------------------------------------------ */
 
 export interface BusinessUnit {
-  id: string;
-  name: string;
-  active: boolean;
-}
-
-export interface Department {
   id: string;
   name: string;
   active: boolean;
@@ -63,21 +57,24 @@ export interface BuMapping {
   active: boolean;
 }
 
-/** Dotcare code of a department and the limit group its charges belong to. */
+/**
+ * A source department code and the limit group its charges belong to (17 Dec data model: there is no Department
+ * table; each Dotcare / SQL department maps to one group). `name` is a display name only.
+ */
 export interface DepartmentMapping {
   id: string;
-  departmentId: string;
+  name: string;
   dotcareCode: string;
   limitGroup: LimitGroup;
   active: boolean;
 }
 
-/** A care unit (clinic, ER, ward, ICU). Each charge line names its unit. */
+/** A care unit (clinic, ER, ward, ICU) and the limit group of the charges on it. Each charge line names its unit. */
 export interface CareUnit {
   id: string;
   name: string;
   dotcareCode: string;
-  departmentId: string;
+  limitGroup: LimitGroup;
   active: boolean;
 }
 
@@ -88,8 +85,8 @@ export interface LimitRule {
   accountId: string;
   /** A business unit, or "All" (all business units). A rule for one BU takes precedence over an "All" rule. */
   buId: string;
+  /** The limit group also decides what is counted (GROUP_UNIT): per unique patient or per patient-night. */
   group: LimitGroup;
-  metric: CountingUnit;
   /** Limit per patient (OPD & ER) or per patient-night (INP, ICU), SAR. */
   limit: number;
   /** Warning from (% of the limit). */
@@ -118,8 +115,13 @@ export type AlertType = "warning" | "overLimit" | "expectedWarning" | "expectedO
 export type ScopeField = "spec" | "doc" | "dx" | "svc";
 export type Scope = Partial<Record<ScopeField, string>>;
 
-/** Security roles (read from Dataverse in production; chosen in Test tools on mock data). */
-export type RoleKey = "admin" | "analyst" | "coord" | "mgmt" | "cc";
+/**
+ * App roles. In the Power Apps host the role comes from the signed-in user's Dataverse security roles
+ * (src/domain/securityRoles.ts): admin = "Insurance Limit Control - Admin", analyst = "… - User",
+ * viewer = "… - View Only", none = none of them (No access). coord, mgmt and cc are later-phase roles with no
+ * Dataverse role yet: Test tools only. On mock data the role is chosen in Test tools.
+ */
+export type RoleKey = "admin" | "analyst" | "viewer" | "none" | "coord" | "mgmt" | "cc";
 
 /** A user who can receive messages (Dataverse system user in production). */
 export interface Person {
@@ -199,14 +201,6 @@ export interface PlanningAssumptions {
   capacityWeights?: Record<string, number> | null;
 }
 
-export interface FlagMessages {
-  green: string;
-  amber: string;
-  red: string;
-  newMonth: string;
-  none: string;
-}
-
 export type ActivityEvent =
   | "Rule changed" | "Setting changed" | "Subscription added" | "Subscription changed" | "Subscription removed"
   | "Alert raised" | "Alert acknowledged" | "Action created" | "Action status changed" | "Action reassigned" | "Message sent";
@@ -250,7 +244,6 @@ export interface Setup {
   subscriptions: AlertSubscription[];
   actionTypes: ActionType[];
   general: GeneralSettings;
-  flagMessages: FlagMessages;
   duplicateAttempts: DuplicateCodeAttempt[];
 }
 
@@ -313,6 +306,42 @@ export interface Appointment {
   doctor: string;
   day: number;
   bookedDay: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* SQL / Dataflow snapshots (Dataverse: ilc_chargeperuniquepatient and  */
+/* ilc_chargeperuniquepatientdetails). Cumulative month to date per     */
+/* DataDate: read one DataDate, never add DataDates together.           */
+/* ------------------------------------------------------------------ */
+
+/** One row of Charge Per Unique Patient: the authoritative month-to-date figures of one contractor and department. */
+export interface SnapshotSummaryRow {
+  id: string;
+  /** As-of date of the cumulative SQL data (yyyy-mm-dd). */
+  dataDate: string;
+  contractor: string;
+  department: string;
+  charge: number;
+  /** Distinct patients, already deduplicated in SQL. Never rebuilt from the details. */
+  uniquePatients: number;
+  /** When the row was loaded; the latest copy wins if a DataDate was loaded twice. */
+  createdOn: string;
+}
+
+/** One row of Charge Per Unique Patient Details. UniquePatient is distinct only within this row's grain. */
+export interface SnapshotDetailRow {
+  id: string;
+  dataDate: string;
+  contractor: string;
+  medicalDepartment: string;
+  specialty: string;
+  doctorKey: string;
+  doctorName: string;
+  serviceId: string;
+  serviceName: string;
+  charge: number;
+  uniquePatients: number;
+  createdOn: string;
 }
 
 export interface DotcareFeed {

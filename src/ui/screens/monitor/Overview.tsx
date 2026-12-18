@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { fmtDay } from "../../../domain/calendar";
+import { fmtDay, isoToDay as isoDay } from "../../../domain/calendar";
 import { GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS } from "../../../domain/constants";
 import { evaluate, ruleOnDay, type Evaluation } from "../../../domain/engine/limits";
 import { ruleKey } from "../../../domain/engine/readModel";
@@ -8,6 +8,7 @@ import type { LimitGroup, LimitRule } from "../../../domain/types";
 import { useData } from "../../../state/AppStore";
 import { CeilingChart, RankedShareBars } from "../../components/charts";
 import { cut, filterLines } from "../../../domain/engine/drill";
+import { detailCut } from "../../../domain/engine/snapshots";
 import { ceilingSeries } from "../../../domain/engine/limits";
 import { costOfDelay, planningModel } from "../../../domain/engine/recovery";
 import { orderSpecialties } from "../../../domain/constants";
@@ -31,7 +32,7 @@ export function Overview() {
     })));
     return out;
   }, [accts.map((a) => a.id).join(), bus.map((b) => b.id).join(), groups.join(), c.indexOf, c.asof, c.data.setup]);
-  const live = cells.filter((x) => x.m);
+  const live = cells.filter((x) => x.m && !c.noSource(x.group));
   const n = (s: string) => live.filter((x) => x.m!.status === s).length;
   const exposure = live.reduce((a, x) => a + (x.m!.proj?.loss || 0), 0);
   const loss = live.reduce((a, x) => a + (x.m!.loss || 0), 0);
@@ -39,6 +40,7 @@ export function Overview() {
   const recent = c.alerts.filter((a) => (!c.role.buId || a.buId === c.role.buId) && a.day === c.asof).slice(0, 6);
   const open = (x: Cell) => { c.select(x.accountId, x.buId, x.group); c.go("status"); };
   const unmappedVisits = new Set(c.unmapped.hits.map((h) => h.visitId)).size;
+  const unmappedRows = c.unmapped.codes.reduce((a, u) => a + u.visits, 0);
 
   return (
     <>
@@ -53,7 +55,9 @@ export function Overview() {
       </div>
       {c.perms.editSetup && c.unmapped.codes.length > 0 && (
         <button type="button" className="slim-link" data-unmapped-link onClick={() => c.go("settings")}>
-          <Icon name="link" size={16} /><span><b>{c.unmapped.codes.length} Dotcare code{c.unmapped.codes.length === 1 ? "" : "s"} not mapped</b> · {int(unmappedVisits)} visits left out · Map in Settings</span><Icon name="chevronRight" size={16} />
+          <Icon name="link" size={16} />{c.source === "snapshot"
+            ? <span><b>{c.unmapped.codes.length} source value{c.unmapped.codes.length === 1 ? "" : "s"} not mapped</b> · {int(unmappedRows)} snapshot rows left out · Map in Settings</span>
+            : <span><b>{c.unmapped.codes.length} Dotcare code{c.unmapped.codes.length === 1 ? "" : "s"} not mapped</b> · {int(unmappedVisits)} visits left out · Map in Settings</span>}<Icon name="chevronRight" size={16} />
         </button>
       )}
       <LimitTable cells={cells} groups={groups} open={open} />
@@ -81,13 +85,19 @@ export function Overview() {
 function FocusRule() {
   const c = useData();
   const lines = useMemo(() => filterLines(c.x, {}, c.asof), [c.x, c.asof]);
-  const spec = useMemo(() => (c.rule ? cut(lines, "spec", c.rule.limit).sort((a, b) => b.charge - a.charge) : []), [lines, c.rule]);
+  const snap = c.source === "snapshot";
+  // On snapshot data the specialties come from the details: charge adds up, patients per specialty do not (one patient can be in several rows).
+  const spec = useMemo(() => {
+    if (!c.rule) return [];
+    if (snap) return detailCut(c.detail.lines, "spec", c.rule.limit).map((r) => ({ v: r.v, charge: r.charge, n: r.n, contribution: 0, sub: `${int(new Set(c.detail.lines.filter((l) => l.spec === r.v).map((l) => l.doc)).size)} doctors` }));
+    return cut(lines, "spec", c.rule.limit).sort((a, b) => b.charge - a.charge).map((r) => ({ ...r, sub: `${int(r.n)} ${c.sel.group === "OPD_ER" ? "patients" : "nights"}` }));
+  }, [lines, c.rule, snap, c.detail.lines, c.sel.group]);
   const series = useMemo(() => (c.rule && c.m ? ceilingSeries(c.x, c.rule.limit, c.asof, c.m.proj) : null), [c.x, c.rule, c.m, c.asof]);
   const pm = useMemo(() => {
-    if (!c.rule || !c.m || c.sel.group !== "OPD_ER") return null;
+    if (!c.rule || !c.m || c.sel.group !== "OPD_ER" || snap) return null;
     const g = c.data.setup.general.planning;
     return planningModel(c.x, c.rule, c.asof, c.m, g.capacitySharePct, orderSpecialties(lines.filter((l) => !l.plan).map((l) => l.specialty)), g.capacityWeights);
-  }, [c.x, c.rule, c.m, c.asof, c.sel.group, c.data.setup.general.planning, lines]);
+  }, [c.x, c.rule, c.m, c.asof, c.sel.group, c.data.setup.general.planning, lines, snap]);
   const name = `${c.names.account(c.sel.accountId)} · ${c.names.bu(c.sel.buId)} · ${GROUP_LABEL[c.sel.group]}`;
   if (!c.rule || !c.m || !series) return <Card title={`Focus: ${name}`} icon="target"><p className="note">No limit rule is in force for this selection. Choose one account, business unit and department above, or open a box.</p></Card>;
   const total = spec.reduce((a, r) => a + r.charge, 0), m = c.m, delay = pm ? costOfDelay(pm, c.data.setup.general.planning.capacitySharePct) : null;
@@ -98,8 +108,8 @@ function FocusRule() {
         <Card title={`Monthly charge against the limit · ${name}`} icon="trend" sub="Limit total = count to date × limit. Dashed lines continue the forecast to month-end.">
           <CeilingChart actual={series.actual} forecast={series.forecast} day={c.asof} />
         </Card>
-        <Card title="Charges by specialty" icon="pie" sub={`Share of SAR ${int(total)} month to date, largest first`}>
-          <RankedShareBars rows={spec.map((r) => ({ label: r.v || "Not recorded", value: r.charge, sub: `${int(r.n)} ${c.sel.group === "OPD_ER" ? "patients" : "nights"}` }))} total={total} onPick={c.perms.screens.includes("drill") ? (v) => { c.resetDrill({ view: "spec", open: { ["/spec:" + v]: 1 } }); c.go("drill"); } : undefined} />
+        <Card title="Charges by specialty" icon="pie" sub={snap ? (c.detail.loading ? "Loading the details…" : c.detail.date ? `Share of SAR ${int(total)} in the details of ${fmtDay(isoDay(c.detail.date))}, largest first` : "No details for this day") : `Share of SAR ${int(total)} month to date, largest first`}>
+          <RankedShareBars rows={spec.map((r) => ({ label: r.v || "Not recorded", value: r.charge, sub: r.sub }))} total={total} onPick={c.perms.screens.includes("drill") ? (v) => { c.resetDrill({ view: "spec", open: { ["/spec:" + v]: 1 } }); c.go("drill"); } : undefined} />
         </Card>
       </div>
       <Card title={pm && pm.left ? (pm.gap ? "Early warning · forecast above the limit" : "Forecast within the limit") : m.proj && m.proj.rem > 0 ? "Forecast" : "December closed"} icon="alert"
@@ -147,6 +157,7 @@ function LimitTable({ cells, groups, open }: { cells: Cell[]; groups: LimitGroup
                 <td className="ov-name"><b>{c.names.account(a.accountId)}</b><span className="sub">{c.names.bu(a.buId)}</span></td>
                 {groups.map((g) => {
                   const x = r.find((q) => q.group === g)!;
+                  if (c.noSource(g)) return <td key={g} className="ov-cell" data-no-source><span className="ov-top"><b>—</b><Chip sm>No data source yet</Chip></span></td>;
                   if (!x.rule || !x.m) return <td key={g} className="ov-cell">{c.perms.editSetup ? <button type="button" className="link t-muted" onClick={() => c.go("rules")?.set("add", { accountId: x.accountId, buId: x.buId, group: g })}>No rule</button> : <span className="t-muted">No rule</span>}</td>;
                   const m = x.m;
                   if (m.status === "nodata") return <td key={g} className="ov-cell"><button type="button" className="ov-btn" data-cell={`${x.accountId}|${x.buId}|${g}`} aria-label={`Open ${c.names.account(x.accountId)} ${c.names.bu(x.buId)} ${GROUP_LABEL[g]}`} onClick={() => open(x)}><span className="ov-top"><b>—</b><Chip sm>Not enough data</Chip></span></button></td>;

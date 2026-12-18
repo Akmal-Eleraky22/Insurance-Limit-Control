@@ -11,17 +11,21 @@
 export type SourceKind = "mock" | "dataverse";
 
 export const DATA_SOURCES: Record<
-  "businessUnits" | "departments" | "setup" | "dotcareFeed" | "operations" | "planning",
+  "businessUnits" | "setup" | "dotcareFeed" | "chargeSnapshots" | "operations" | "planning",
   SourceKind
 > = {
   /** Existing standard table `businessunit`. Generated service: src/generated/services/BusinessunitsService.ts */
   businessUnits: "mock",
-  /** Existing custom table cr603_chklist_departments. Columns pending verification. */
-  departments: "mock",
   /** Insurance Limit Control tables still being created (limit rules, accounts, mappings, alert subscriptions, ...). */
   setup: "mock",
   /** Read-only Dotcare feed (patients, visits, charges, night stays, appointments). */
   dotcareFeed: "mock",
+  /**
+   * SQL snapshots loaded daily by the Dataflow: ilc_chargeperuniquepatient and ilc_chargeperuniquepatientdetails.
+   * "dataverse": the "SQL snapshots" data set reads the real tables when the app runs in the Power Apps host
+   * and opens on it. Outside the host (npm run dev, e2e) that data set uses a test copy built from the demo data.
+   */
+  chargeSnapshots: "dataverse",
   /** System-created records: alert acknowledgements, actions, Activity log rows, reschedule items. */
   operations: "mock",
   /** Recovery plans, saved scenarios, prospects and execution. */

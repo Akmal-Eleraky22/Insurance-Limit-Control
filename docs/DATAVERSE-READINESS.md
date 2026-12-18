@@ -2,14 +2,55 @@
 
 Screens never touch data directly. They read `useApp()` (src/state/AppStore.tsx), which calls the repository interfaces in `src/data/repositories.ts`. Phase 2 replaces the mock implementations one repository at a time and flips the switch in `src/config/dataSources.ts`.
 
-No Insurance Limit Control logical names have been invented. Unknown names are `null` in `src/config/dataverseTables.ts`.
+No Insurance Limit Control logical names have been invented. Names confirmed from the solution are in `src/config/dataverseTables.ts`; unknown names are `null`. The table-by-table review is in `docs/DATAVERSE-SOLUTION-REVIEW.md`.
+
+## Security roles (connected)
+
+**Not enforced yet:** `ENFORCE_DATAVERSE_ROLES` in `src/config/security.ts` is `false` while several developers share the app, so everyone (also in the host) is Admin with Test tools. Set it to `true` at go-live. When on, the app role comes from the signed-in user's Dataverse security roles, inside the Power Apps host only (`src/data/dataverse/userDataverse.ts`, mapping in `src/domain/securityRoles.ts`). Outside the host a mock Admin is used and Test tools can switch between the same roles; Test tools never appear in the host.
+
+| Dataverse security role (exact name) | App role | Screens | Can change |
+|---|---|---|---|
+| `Insurance Limit Control - Admin` | Admin | Overview, Limit status, Drill-down, Alerts & actions, all Settings | everything: limit rules, subscriptions, system settings, mappings, acknowledge, actions |
+| `Insurance Limit Control - User` | User | Overview, Limit status, Drill-down, Alerts & actions | acknowledge alerts, create and update actions |
+| `Insurance Limit Control - View Only` | View only | Overview, Limit status, Drill-down, Alerts & actions | nothing (no buttons shown) |
+| none of them, or the roles could not be read | No access | a No access page only; no data is loaded | nothing |
+
+- **Lookup.** `getContext().user.systemUserId` (or the Entra object id) → `systemusers?$filter=systemuserid eq …&$expand=systemuserroles_association($select=name),teammembership_association($select=teamid)` → for the user's teams `teams?$filter=teamid eq … or …&$expand=teamroles_association($select=name)`. Roles held directly and through teams both count. Read once per app session.
+- **Matching** is by role name (Dataverse keeps one copy of each role per business unit, so ids differ), spaces and case ignored, otherwise exact.
+- **Several roles:** Admin > User > View Only.
+- **Safe default:** the store starts with No access, an unknown role is No access, and every change is refused in the store as well as hidden in the screens.
+- **Privileges the three roles need** (set in the admin center): Read on User, Team and Security Role (Business Management tab) so the app can read the user's roles; Read on `ilc_chargeperuniquepatient` and `ilc_chargeperuniquepatientdetails`; Read on Business Unit. When the setup and operations tables are connected: Admin needs Create/Write on the setup tables, User needs Create/Write on Alert (acknowledge) and Action, View Only Read only.
+
+## SQL snapshots (connected)
+
+Since December 2026 the figures come from SQL (DWH) through two Power Platform Dataflows into two tables. Both are cumulative daily snapshots: each DataDate holds the month-to-date figures as of that date (run date − 1). DataDates are never added together.
+
+| Table | Logical name | Used for | Code |
+|---|---|---|---|
+| Charge Per Unique Patient | `ilc_chargeperuniquepatient` | Month-to-date charge and distinct patients per DataDate, contractor and department. Authoritative for N, C, average, status, forecast and alerts. | `src/data/dataverse/chargeSnapshotsDataverse.ts` → `src/domain/engine/snapshots.ts` (`buildSnapshotModel`) |
+| Charge Per Unique Patient Details | `ilc_chargeperuniquepatientdetails` | Drill-down by medical department (Outpatient / ER), specialty, doctor and service. Patients are distinct only within a row. | same repository → `resolveDetails`, `detailCut` |
+
+How the app reads them:
+
+- **Where.** In the Power Apps host the "SQL snapshots" data set reads Dataverse and is the default. Outside the host (npm run dev, e2e) the same data set uses a test copy built from the demo data (`src/data/mock/testSnapshots.ts`), with a missing day and a reloaded day to exercise the edge cases.
+- **Summary.** Read once for the month (`statecode eq 0`, DataDate in the month). One row per DataDate, contractor and department; if a DataDate was loaded twice the latest `createdon` wins. The daily steps between snapshots are spread evenly, so month-to-date figures are exact on every snapshot day; days before the first snapshot and days without one are estimates.
+- **Details.** Read for one DataDate at a time (the snapshot on or before the as-of day) and cached. The details are **not** unique on contractor, medical department, specialty, doctor and service (the real data has such rows), so rows are never de-duplicated by value: only an older load of the same DataDate and contractor (created more than 60 minutes before the newest load) is dropped.
+- **Mapping.** Contractor is matched to the account's code (`dotcareCode` = the contractor name as SQL writes it until SQL provides a code). Department ("OPD & ER" in the summary, "Outpatient" / "ER" in the details) is matched through the department mapping to a limit group. Unmatched values are listed under Unmapped source values and left out.
+- **Bupa only.** Bupa is the only real account. In the app the SQL snapshots data set has Bupa as its only account; in Dataverse the Limit Rule and Alert Recipient account lookups point to Bupa (set 18 Dec).
+- **No business unit.** The source has none, so figures are for one pseudo business unit "All hospitals" (`bu-source`) and limit rules must be set for All business units. Do not invent a BU mapping.
+- **Patient-night groups.** INP and ICU need patient-nights, which the source does not have (confirmed 18 Dec: no INP/ICU source yet). Their limits show "No data source yet" on Overview, Limit status and Drill-down; any such rows are left out and reported.
+- **Currency.** Amounts are SAR (confirmed 18 Dec).
+- **Exactness.** Charge adds up across detail rows. Patients, average, status and over/under are exact only for a single source row; grouped rows show charge and share only. Totals use the summary. Details and summary may differ by rounding (whole-number columns; up to half a unit per row is accepted).
+- **Read only.** The app never writes to these tables.
+
+Checked on the real rows (18 Dec 2026, read only): 2 summary rows (Bupa · OPD & ER, 16 and 17 Dec), 2 × 2,971 detail rows; every value mapped; details total 1,091,978 against summary 1,091,943 (35 of rounding). The 16 and 17 Dec summaries are identical, so 17 Dec shows no new patients or charge: worth confirming with the DB team.
 
 ## Connected or existing
 
 | Table | Status | Where |
 |---|---|---|
 | Business Unit (`businessunit`) | Data source added; typed service generated (`src/generated/services/BusinessunitsService.ts`). Repository implemented: `DataverseReferenceRepository.listBusinessUnits()` (businessunitid, name, isdisabled). Switch `businessUnits: "dataverse"` when running in the Code App host. | `src/data/dataverse/referenceDataverse.ts` |
-| Departments | **Handover logical name is `cr603_chklist_departments`.** Verify access and columns before enabling the connection. `cr603_chklist_departments` and `cr603_chklist_department` both returned 404 from the metadata endpoint on 17 Dec 2026. Fill `DEPARTMENT_TABLE`, run `pa app add data-source --connector dataverse --table cr603_chklist_departments`, implement `listDepartments()`. | same file |
+| Departments (`cr603_chklst_departments`) | **Not used.** The 17 Dec data model removed the Department table: each source department code maps straight to a limit group (`departmentMappings`: name, code, limit group, active). The shared table stays in the environment (other apps use it); only its place in the ILC solution is in question. | — |
 
 The Business Unit table has no Dotcare code column. BU, department and care-unit Dotcare codes are held in the Insurance Limit Control mapping (`buMappings`, `departmentMappings`, `careUnits`), keyed by the Dataverse record id. When switching BUs to Dataverse, the mapping rows must reference real `businessunitid` values (the mock uses `bu-ahj`, `bu-2`).
 
@@ -18,13 +59,13 @@ The Business Unit table has no Dotcare code column. BU, department and care-unit
 | Repository method | Table(s) | Read / write | Used by |
 |---|---|---|---|
 | `ReferenceDataRepository.listPeople()` | System user + security roles | read | Alert subscriptions › People |
-| `UserRepository.currentUser()` | System user + security roles of the signed-in user | read | role and menu (B7) |
+| `UserRepository.currentUser()` | **Connected** in the host: `systemuser` + `team` (see Security roles) | read | role, menu, every action |
 | `SetupRepository.load()` | Account, Limit rule, Alert subscription, Action type, General setting, Dotcare code mapping, Care unit | read | every screen |
 | `upsert("accounts" \| "rules" \| "subscriptions" \| "actionTypes" \| "buMappings" \| "departmentMappings" \| "careUnits", record)` | the matching table | create / update | Settings forms, Unmapped Dotcare codes › Save |
 | `remove("subscriptions", id)` | Alert subscription | delete | Settings › Alert subscriptions › Remove |
 | `saveSingleton("defaults" \| "general", value)` | General setting | update | Settings › System settings |
 | `appendDuplicateAttempt(entry)` | Change log or a duplicate-attempt table (to decide) | create | Dotcare mapping › Duplicate attempts |
-| `DotcareFeedRepository.loadMonth()` | Patient, Visit, Charge (with unit code), Night stay, Appointment | read | engine read model |
+| `DotcareFeedRepository.loadMonth()` | Replaced by the SQL snapshots (`ChargeSnapshotRepository`). Patient-level tables do not exist; kept only for the demo and teaching data sets. | read | engine read model |
 | `OperationsRepository.load()` | Alert (acknowledgements), Action, Activity log, Reschedule item, notifications, Month close | read | Alerts and actions, Activity log |
 | `appendActivity(entries)` | Activity log | create | every Settings save, Acknowledge, Create / update action |
 | `acknowledge(alertId, ack)` | Alert | update | Acknowledge button |

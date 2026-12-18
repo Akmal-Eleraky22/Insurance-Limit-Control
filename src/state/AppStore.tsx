@@ -5,23 +5,24 @@
  * All calculations come from src/domain/engine; nothing is computed ad hoc in screens.
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { createRepositories, SCENARIOS, type Repositories, type ScenarioDef } from "../data";
+import { createRepositories, defaultScenario, SCENARIOS, type Repositories, type ScenarioDef } from "../data";
 import type { SetupCollection, SetupSingleton } from "../data/repositories";
-import { DIM, iso } from "../domain/calendar";
-import { GROUP_LABEL, LIMIT_GROUPS, TEAM_AUDIENCE, valName } from "../domain/constants";
+import { DIM, iso, isoToDay } from "../domain/calendar";
+import { GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, registerValueNames, TEAM_AUDIENCE, valName } from "../domain/constants";
 import { alertMessages, alertRaisedEntries, operationalAlerts, sortAlerts, subscriptionAlerts } from "../domain/engine/alerts";
-import { level, pathText } from "../domain/engine/drill";
+import { fieldValue, level, pathText } from "../domain/engine/drill";
 import { simulateExecution, type ExecutionResult } from "../domain/engine/execution";
 import { evaluate, ruleOnDay, type Evaluation } from "../domain/engine/limits";
 import { buildReadModel, ruleKey, withExtraLines, type ReadModel, type ResolvedLine, type RuleIndex, type VT } from "../domain/engine/readModel";
-import { unmappedCheck } from "../domain/engine/mapping";
+import { unmappedCheck, type UnmappedCode } from "../domain/engine/mapping";
+import { buildSnapshotModel, detailValues, filterDetails, resolveDetails, snapshotDateOn, SOURCE_BU } from "../domain/engine/snapshots";
 import { scheduledMessages, type SummaryContent } from "../domain/engine/summaries";
 import { shortDay } from "../domain/calendar";
 import { navigationItems, navigationTree, screenFromHash, screenHref } from "../navigation";
-import { SCREENS, permsFor, roleKey, rolesFor, type AlertTab, type Perms, type Role, type ScreenId } from "../domain/permissions";
+import { SCREENS, permsFor, roleKey, roleLabel, rolesFor, type AlertTab, type Perms, type Role, type ScreenId } from "../domain/permissions";
 import type {
-  Action, ActivityEntry, Alert, AlertSubscription, BusinessUnit, Department, DotcareFeed, DuplicateCodeAttempt, LimitGroup, LimitRule,
-  MonthCloseSnapshot, Operations, Person, PlanState, PlanVersion, Prospect, RescheduleItem, ScopeField, Setup, WhatIfContract,
+  Action, ActivityEntry, Alert, AlertSubscription, BusinessUnit, DotcareFeed, DuplicateCodeAttempt, LimitGroup, LimitRule,
+  MonthCloseSnapshot, Operations, Person, PlanState, PlanVersion, Prospect, RescheduleItem, Scope, ScopeField, Setup, SnapshotDetailRow, SnapshotSummaryRow, WhatIfContract,
 } from "../domain/types";
 
 export interface Selection { accountId: string; buId: string; group: LimitGroup }
@@ -40,12 +41,13 @@ const byNewest = (a: ActivityEntry, b: ActivityEntry) => b.day - a.day || (b.tim
 interface Data {
   repos: Repositories;
   bus: BusinessUnit[];
-  depts: Department[];
   people: Person[];
   setup: Setup;
   /** Setup as loaded, so the mapping screen can show codes that were unmapped and later mapped. */
   initialSetup: Setup;
   feed: DotcareFeed;
+  /** SQL snapshot data set: the month's summary snapshots and where they come from. Null for patient-level data sets. */
+  snap: { summary: SnapshotSummaryRow[]; kind: "dataverse" | "test" } | null;
   ops: Operations;
   plans: Record<string, PlanState>;
 }
@@ -53,13 +55,14 @@ interface Data {
 const blankDrill: DrillState = { view: "spec", open: {}, from: null, to: null, vt: null, q: "" };
 
 function useAppState() {
-  const [scenario, setScenario] = useState<ScenarioDef>(SCENARIOS[0]);
+  const [scenario, setScenario] = useState<ScenarioDef>(defaultScenario);
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [prospects, setProspects] = useState<Record<string, Prospect[]>>({});
-  const [roleId, setRoleId] = useState("admin");
-  /** Signed-in user (mock now, Dataverse later). Test tools are offered only on mock data. */
-  const [user, setUser] = useState<{ name: string; testTools: boolean } | null>(null);
+  /** Safe default: no access until the signed-in user's role is known. */
+  const [roleId, setRoleId] = useState("none");
+  /** Signed-in user. In the Power Apps host from Dataverse (no Test tools); outside the host a mock user with Test tools. */
+  const [user, setUser] = useState<{ name: string; testTools: boolean; dataverseRoles: string[]; roleCheck: { ok: boolean; reason: string } } | null>(null);
   /** Test tools switch: show the screens hidden in Phase 1. */
   const [laterPhases, setLaterPhases] = useState(false);
   const needsDefault = useRef(true);
@@ -79,6 +82,10 @@ function useAppState() {
   /** Portfolio what-if (session only): overrides per rule id and extra contracts. Never saved to Setup. */
   const [whatIf, setWhatIf] = useState<{ rows: Record<string, { N: number; C: number; L: number }>; extra: WhatIfContract[] }>({ rows: {}, extra: scenario.portfolioExtras });
   const loadNo = useRef(0);
+  /** Snapshot details already read, by DataDate (about 3,000 rows a day, read one date at a time). */
+  const detailCache = useRef(new Map<string, SnapshotDetailRow[]>());
+  const [detailRows, setDetailRows] = useState<{ date: string; rows: SnapshotDetailRow[] } | null>(null);
+  const [detailState, setDetailState] = useState<{ loading: boolean; error: string | null }>({ loading: false, error: null });
 
   /* ---------- Loading ---------- */
   const load = useCallback(async (sc: ScenarioDef) => {
@@ -87,20 +94,35 @@ function useAppState() {
     setError(null);
     try {
       const repos = createRepositories(sc);
-      const [bus, depts, people, me, setup, feed, ops, plans] = await Promise.all([
-        repos.reference.listBusinessUnits(), repos.reference.listDepartments(), repos.reference.listPeople(), repos.user.currentUser(),
+      const snapSet = sc.id === "snap";
+      // The signed-in user first: a user without an Insurance Limit Control role gets no data at all.
+      const me = await repos.user.currentUser();
+      if (no !== loadNo.current) return;
+      // The role comes from the signed-in user (Dataverse security roles in the host). Only Test tools, which exist
+      // only outside the host, may switch it afterwards; without Test tools it is set again from the user every load.
+      setUser((u) => {
+        if (!u || !me.testTools) setRoleId(me.role === "coord" && me.buId ? "coord:" + me.buId : me.role);
+        return { name: me.name, testTools: me.testTools, dataverseRoles: me.dataverseRoles || [], roleCheck: me.roleCheck || { ok: true, reason: "" } };
+      });
+      if (me.role === "none" && !me.testTools) return;
+      const [refBus, people, setup, feed, ops, plans, summary] = await Promise.all([
+        repos.reference.listBusinessUnits(), repos.reference.listPeople(),
         repos.setup.load(), repos.feed.loadMonth(), repos.operations.load(), repos.planning.loadPlans(),
+        snapSet ? repos.snapshots.loadSummary(iso(1), iso(DIM)) : Promise.resolve([] as SnapshotSummaryRow[]),
       ]);
       if (no !== loadNo.current) return;
-      // The role comes from the signed-in user. Only Test tools (mock data) may switch it afterwards.
-      setUser((u) => {
-        if (!u) setRoleId(me.role === "coord" && me.buId ? "coord:" + me.buId : me.role);
-        return { name: me.name, testTools: me.testTools };
-      });
+      // The SQL snapshots have no business unit: their figures belong to one pseudo business unit ("All hospitals").
+      const bus = snapSet ? [SOURCE_BU] : refBus;
+      detailCache.current = new Map();
+      setDetailRows(null);
+      if (snapSet) {
+        const days = summary.map((r) => isoToDay(r.dataDate)).filter((d) => d >= 1 && d <= DIM);
+        setAsof(days.length ? Math.max(...days) : 1);
+      }
       needsDefault.current = true;
       setProspects({});
       setWhatIf({ rows: {}, extra: sc.portfolioExtras.map((x) => ({ ...x })) });
-      setData({ repos, bus, depts, people, setup, initialSetup: setup, feed, ops, plans });
+      setData({ repos, bus, people, setup, initialSetup: setup, feed, snap: snapSet ? { summary, kind: repos.snapshots.kind } : null, ops, plans });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -109,11 +131,18 @@ function useAppState() {
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3800); return () => clearTimeout(t); }, [toast]);
 
   const say = (t: string) => setToast(t);
-  const roles: Role[] = useMemo(() => rolesFor(data?.bus || []), [data?.bus]);
-  const role = roles.find((r) => r.id === roleId) || roles[0] || { id: "admin", label: "Insurance Admin" };
-  const perms: Perms = useMemo(() => permsFor(role.id, laterPhases), [role.id, laterPhases]);
+  const roles: Role[] = useMemo(() => rolesFor(data?.bus || [], laterPhases), [data?.bus, laterPhases]);
+  // An unknown role id is No access, never a default role.
+  const role: Role = roles.find((r) => r.id === roleId) || { id: "none", label: roleLabel("none") };
+  const snapMode = !!data?.snap;
+  // The SQL details have services but no diagnosis, so on snapshot data the drill-down offers Service instead of Diagnosis.
+  const perms: Perms = useMemo(() => {
+    const p = permsFor(role.id, laterPhases);
+    return snapMode ? { ...p, cuts: p.cuts.map((k) => (k === "dx" ? "svc" : k)) } : p;
+  }, [role.id, laterPhases, snapMode]);
   /** Name shown on the user chip and written to the Activity log. On mock data: the test person for the chosen role. */
   const userName = useMemo(() => {
+    if (user && !user.testTools) return user.name;
     if (!data || !user) return role.label;
     const k = roleKey(role.id);
     const p = data.people.find((q) => q.role === k && (!role.buId || q.buId === role.buId));
@@ -124,13 +153,14 @@ function useAppState() {
   const names = useMemo(() => {
     const a = new Map((data?.setup.accounts || []).map((x) => [x.id, x.name] as const));
     const b = new Map((data?.bus || []).map((x) => [x.id, x.name] as const));
-    const d = new Map((data?.depts || []).map((x) => [x.id, x.name] as const));
-    return { account: (id: string) => a.get(id) || id, bu: (id: string) => b.get(id) || id, dept: (id: string) => d.get(id) || id };
-  }, [data?.setup.accounts, data?.bus, data?.depts]);
+    return { account: (id: string) => a.get(id) || id, bu: (id: string) => b.get(id) || id };
+  }, [data?.setup.accounts, data?.bus]);
 
   /* ---------- Read model (rebuilt only when mappings change) ---------- */
   const mappingSig = data ? JSON.stringify([data.setup.accounts.map((a) => [a.id, a.dotcareCode, a.active]), data.setup.buMappings, data.setup.departmentMappings, data.setup.careUnits]) : "";
-  const base: ReadModel | null = useMemo(() => (data ? buildReadModel(data.feed, data.setup) : null), [data?.feed, mappingSig]);
+  /** SQL snapshot data set: read model and facts about the snapshots (dates, duplicates, unmapped values). */
+  const snapModel = useMemo(() => (data?.snap ? buildSnapshotModel(data.snap.summary, data.setup) : null), [data?.snap, mappingSig]);
+  const base: ReadModel | null = useMemo(() => (data ? (snapModel ? snapModel.model : buildReadModel(data.feed, data.setup)) : null), [data?.feed, snapModel, mappingSig]);
 
   /* ---------- Recovery plan execution (replayed to the as-of day) and closed-loop merge ---------- */
   const execs = useMemo(() => {
@@ -180,6 +210,9 @@ function useAppState() {
     if (pick) setSel({ accountId: pick[0], buId: pick[1], group: g });
   }, [data, base]);
 
+  /** Last day that can be shown: the newest snapshot on snapshot data, the last feed day otherwise. */
+  const maxDay = snapModel ? Math.max(1, snapModel.info.maxDay) : data?.feed.maxDay || DIM;
+
   /* ---------- Selection, rule, evaluation ---------- */
   const key = ruleKey(sel.accountId, sel.buId, sel.group);
   const rule: LimitRule | null = data ? ruleOnDay(data.setup, sel.accountId, sel.buId, sel.group, asof) : null;
@@ -199,7 +232,51 @@ function useAppState() {
   /** THE open-alert count: bell, menu badge, Overview button and Alerts tab all show this one number. */
   const openAlerts = alertsInScope.filter((a) => !data?.ops.acks[a.id]).length;
 
-  const unmapped = useMemo(() => (data ? unmappedCheck(data.feed, data.setup, asof) : { hits: [], codes: [] }), [data?.feed, mappingSig, asof]);
+  /* ---------- Snapshot details for the as-of day (latest DataDate on or before it), read on demand ---------- */
+  const detailDate = snapModel ? snapshotDateOn(snapModel.info, asof) : null;
+  useEffect(() => {
+    if (!data?.snap || !detailDate) { setDetailRows(null); setDetailState({ loading: false, error: null }); return; }
+    const hit = detailCache.current.get(detailDate);
+    if (hit) { setDetailRows({ date: detailDate, rows: hit }); setDetailState({ loading: false, error: null }); return; }
+    let live = true;
+    setDetailState({ loading: true, error: null });
+    data.repos.snapshots.loadDetails(detailDate).then(
+      (rows) => { detailCache.current.set(detailDate, rows); if (live) { setDetailRows({ date: detailDate, rows }); setDetailState({ loading: false, error: null }); } },
+      (e) => { if (live) setDetailState({ loading: false, error: e instanceof Error ? e.message : String(e) }); },
+    );
+    return () => { live = false; };
+  }, [data?.repos, data?.snap, detailDate]);
+  const details = useMemo(() => {
+    if (!data || !detailRows) return null;
+    const d = resolveDetails(detailRows.rows, data.setup);
+    registerValueNames(d.names);
+    return d;
+  }, [detailRows, mappingSig]);
+  const detailLines = useMemo(() => (details ? details.lines.filter((l) => l.accountId === sel.accountId && l.group === sel.group) : []), [details, sel.accountId, sel.group]);
+
+  /** Daily unmapped check for a given Setup: visit codes on patient-level data, contractor and department values on snapshots. */
+  const checkUnmapped = useCallback((setup: Setup): { hits: ReturnType<typeof unmappedCheck>["hits"]; codes: UnmappedCode[] } => {
+    if (!data) return { hits: [], codes: [] };
+    if (!data.snap) return unmappedCheck(data.feed, setup, asof);
+    const by = new Map<string, UnmappedCode>();
+    buildSnapshotModel(data.snap.summary, setup).info.unmapped.concat(detailRows ? resolveDetails(detailRows.rows, setup).unmapped : []).forEach((u) => {
+      if (u.firstDay > asof) return;
+      const k = u.codeType + "|" + u.code, o = by.get(k);
+      by.set(k, o ? { ...o, visits: o.visits + u.visits, firstDay: Math.min(o.firstDay, u.firstDay), lastDay: Math.max(o.lastDay, u.lastDay), charge: Math.max(o.charge, u.charge) } : u);
+    });
+    return { hits: [], codes: [...by.values()].sort((a, b) => b.charge - a.charge) };
+  }, [data?.feed, data?.snap, detailRows, asof]);
+  const unmapped = useMemo(() => (data ? checkUnmapped(data.setup) : { hits: [], codes: [] }), [checkUnmapped, mappingSig]);
+
+  /**
+   * Values offered for a scope field (specialty, doctor, diagnosis, service): from the patient-level lines, or on
+   * snapshot data from the details of the as-of date. `where` limits them to one account and limit group.
+   */
+  const scopeOptions = (k: ScopeField, filter: Scope = {}, where?: { accountId: string; group: LimitGroup }): string[] => {
+    if (snapMode) return detailValues(filterDetails((details?.lines || []).filter((l) => !where || (l.accountId === where.accountId && l.group === where.group)), filter), k);
+    const xs = where ? [base?.idx.get(ruleKey(where.accountId, sel.buId, where.group))] : [...(base?.idx.values() || [])];
+    return [...new Set(xs.flatMap((x) => (x ? x.lines : [])).filter((l) => Object.entries(filter).every(([fk, fv]) => !fv || fieldValue(l, fk as ScopeField) === fv)).map((l) => fieldValue(l, k)))].filter(Boolean).sort();
+  };
 
   const scheduled = useMemo(() => {
     if (!data) return { activity: [] as ActivityEntry[], contents: [] as SummaryContent[] };
@@ -304,7 +381,7 @@ function useAppState() {
     setDrillState((d) => ({ ...blankDrill, from: d.from, to: d.to, view: d.view }));
   };
   const moveTo = (d: number) => {
-    const max = data?.feed.maxDay || DIM;
+    const max = maxDay;
     const day = Math.max(1, Math.min(max, d));
     setAsof(day);
     setDrillState((s) => ((s.to && s.to > day) || (s.from && s.from > day) ? { ...s, from: null, to: null } : s));
@@ -320,21 +397,28 @@ function useAppState() {
     setDrillState(blankDrill);
   };
   const reset = () => { changeScenario(scenario.id); load(scenario); say("Demo reset to its starting data."); };
+  /** Test tools only (outside the Power Apps host): act as another role. */
   const pickRole = (id: string) => {
+    if (!user?.testTools) return;
     const r = roles.find((q) => q.id === id);
     setRoleId(id);
     if (r?.buId) { setSel((s) => ({ ...s, buId: r.buId! })); setOv((o) => ({ ...o, buId: r.buId! })); }
     const p = permsFor(id, laterPhases);
     setSetupTab("hub");
     navigate(p.screens.includes(screen) ? screen : p.screens[0] || "overview", "", { reset: true });
+    if (p.tabs.length && !p.tabs.includes(alertTab)) setAlertTab(p.tabs[0]);
     setActionDraft(null); setSubscriptionDraft(null);
   };
   /** Test tools: show or hide the screens kept for later phases. */
   const showLaterPhases = (on: boolean) => {
+    if (!user?.testTools) return;
     setLaterPhases(on);
-    const p = permsFor(role.id, on);
+    // Later-phase roles exist only with the later-phase screens: turning them off returns to Admin.
+    const id = !on && ["coord", "mgmt", "cc"].includes(roleKey(role.id)) ? "admin" : role.id;
+    if (id !== role.id) setRoleId(id);
+    const p = permsFor(id, on);
     if (!p.screens.includes(screen)) navigate(p.screens[0] || "overview", "", { reset: true });
-    if (!p.tabs.includes(alertTab)) setAlertTab(p.tabs[0]);
+    if (p.tabs.length && !p.tabs.includes(alertTab)) setAlertTab(p.tabs[0]);
   };
 
   /* ---------- Mutations ---------- */
@@ -380,7 +464,7 @@ function useAppState() {
     say(`Action created: ${id} sent to ${a.owner}.`);
   };
   const updateAction = async (id: string, p: Partial<Action>) => {
-    if (!data) return;
+    if (!data || !(perms.createAction || perms.team)) return;
     const a = data.ops.actions.find((q) => q.id === id);
     if (!a) return;
     const next: Action = { ...a, ...p, history: p.status && p.status !== a.status ? a.history.concat([{ status: p.status, by: userName, at: stamp() }]) : a.history };
@@ -416,7 +500,7 @@ function useAppState() {
     say(`January request ${id} recorded for ${patientId}.`);
   };
   const setNextMonthStatus = async (patientId: string, status: "Booked" | "Declined") => {
-    if (!data) return;
+    if (!data || !perms.doneTasks) return;
     const r = data.ops.nextMonthRequests[patientId];
     if (!r) return;
     await data.repos.operations.saveNextMonthRequest({ ...r, status });
@@ -424,7 +508,7 @@ function useAppState() {
     say(`${r.id} marked ${status.toLowerCase()}.`);
   };
   const taskDone = async (appointmentId: string) => {
-    if (!data) return;
+    if (!data || !perms.doneTasks) return;
     const r = data.ops.resched[appointmentId];
     if (!r || !r.task) return;
     await data.repos.operations.saveReschedule({ ...r, task: { ...r.task, status: "Done" }, rev: r.rev + 1 });
@@ -446,7 +530,7 @@ function useAppState() {
     return true;
   };
   const recordDuplicate = async (e: Omit<DuplicateCodeAttempt, "at" | "user">) => {
-    if (!data) return;
+    if (!data || !perms.editSetup) return;
     await data.repos.setup.appendDuplicateAttempt({ ...e, at: stamp(), user: userName });
     await reloadSetup(data);
   };
@@ -460,7 +544,7 @@ function useAppState() {
     setProspects((p) => (p[k] ? p : { ...p, [k]: list }));
   }, [data, prospects]);
   const savePlan = async (ps: PlanState) => {
-    if (!data) return;
+    if (!data || !perms.editPlan) return;
     await data.repos.planning.savePlan(ps);
     const plans = await data.repos.planning.loadPlans();
     setData((cur) => (cur ? { ...cur, plans } : cur));
@@ -484,7 +568,7 @@ function useAppState() {
       const r = ruleOnDay(data.setup, a.id, b.id, g, asof);
       if (!r) return;
       const e = evaluate(indexOf(ruleKey(a.id, b.id, g)), r, asof, data.setup.general.forecastMethod);
-      rows.push({ ruleId: r.id, name: `${a.name} · ${b.name} · ${GROUP_LABEL[g]}`, unit: r.metric, count: e.N, charge: e.C, average: e.avg, limit: r.limit, ceiling: e.ceiling, loss: e.loss, status: e.status });
+      rows.push({ ruleId: r.id, name: `${a.name} · ${b.name} · ${GROUP_LABEL[g]}`, unit: GROUP_UNIT[r.group], count: e.N, charge: e.C, average: e.avg, limit: r.limit, ceiling: e.ceiling, loss: e.loss, status: e.status });
     })));
     await data.repos.operations.saveMonthClose({ at: stamp(), by: userName, day: asof, rows });
     await reloadOps(data);
@@ -500,7 +584,11 @@ function useAppState() {
   return {
     scenario, scenarios: SCENARIOS, changeScenario, reset, loading: !data && !error, error, data, base, names,
     roles, role, roleId: role.id, pickRole, perms, userName, testTools: !!user?.testTools, laterPhases, showLaterPhases, people: data?.people || [],
-    sel, select, ov, setOv, asof, moveTo, maxDay: data?.feed.maxDay || DIM, screen, go, entry, fields, backLabel,
+    /** True when the signed-in user has no Insurance Limit Control role: the app shows No access and loads no data. */
+    noAccess: !!user && roleKey(role.id) === "none",
+    /** How the role was decided: Insurance Limit Control roles found on the Dataverse user, and whether they could be read. */
+    auth: { dataverseRoles: user?.dataverseRoles || [], roleCheck: user?.roleCheck || { ok: true, reason: "" } },
+    sel, select, ov, setOv, asof, moveTo, maxDay, screen, go, entry, fields, backLabel,
     /** Push a deeper view of the current screen (drill level, detail page, Setup section). Back returns to the view before it. */
     deepen: (label: string, top = false) => navigate(screen, label, { top }),
     back: () => history.back(),
@@ -510,6 +598,17 @@ function useAppState() {
     navTree: navigationTree(navigation),
     drill, setDrill: (p: Partial<DrillState>) => setDrillState((d) => ({ ...d, ...p })), resetDrill: (p: Partial<DrillState> = {}) => setDrillState({ ...blankDrill, ...p }),
     alertTab, setAlertTab, setupTab, setSetupTab, mappingTab, setMappingTab,
+    /** "snapshot" when figures come from the SQL snapshots (no patient-level lines), "patients" otherwise. */
+    source: (snapMode ? "snapshot" : "patients") as "snapshot" | "patients",
+    /**
+     * True for a limit group the current data has no source for: on the SQL snapshots, INP and ICU (they count
+     * patient-nights, which the snapshots do not have). Shown as "No data source yet", never as Not enough data.
+     */
+    noSource: (g: LimitGroup | "All") => snapMode && g !== "All" && GROUP_UNIT[g] === "night",
+    snap: snapModel?.info || null, snapKind: data?.snap?.kind || null,
+    /** Snapshot details of the selected rule for the as-of day (`all`: every account and group). */
+    detail: { date: detailRows?.date || null, wanted: detailDate, loading: detailState.loading, error: detailState.error, lines: detailLines, all: details?.lines || [], duplicates: details?.duplicates || 0 },
+    checkUnmapped, scopeOptions,
     key, rule, x, m, indexOf, alerts, alertsInScope, isOpen, openAlerts, activity, summaries: scheduled.contents, tasks, unmapped, execs, prospects,
     toast, say, actionDraft, setActionDraft, subscriptionDraft, setSubscriptionDraft,
     ack, addAction, updateAction, saveFlex, taskDone, requestNextMonth, setNextMonthStatus, whatIf, setWhatIf, saveSetup, recordDuplicate, avgAt,

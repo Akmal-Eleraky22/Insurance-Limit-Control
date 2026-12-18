@@ -4,7 +4,30 @@
  *  - validate new or edited codes (required, exact, unique)
  *  - the daily unmapped-code check
  */
-import type { Account, CareUnit, DepartmentMapping, DotcareCodeType, DotcareFeed, LimitGroup, Setup } from "../types";
+import { GROUP_LABEL } from "../constants";
+import type { Account, CareUnit, ChargeLine, DepartmentMapping, DotcareCodeType, DotcareFeed, LimitGroup, NightStay, Setup } from "../types";
+
+/**
+ * The unit of a charge line (17 Dec data model, answer 1). Normally the unit code on the line itself. When Dotcare
+ * sends no unit, the charge counts in the unit where the patient slept on the night of its service date: the night
+ * stay of the same visit and day. A charge on the discharge day (the day after the last night) goes to the unit of
+ * the last night. Otherwise the unit stays empty and the line is left out as unmapped.
+ */
+export function unitResolver(nights: NightStay[]): (l: Pick<ChargeLine, "unitCode" | "visitId" | "day">) => string {
+  const byVisitDay = new Map<string, string>(), last = new Map<string, NightStay>();
+  nights.forEach((n) => {
+    byVisitDay.set(n.visitId + "|" + n.day, n.unitCode);
+    const p = last.get(n.visitId);
+    if (!p || n.day > p.day) last.set(n.visitId, n);
+  });
+  return (l) => {
+    if (l.unitCode) return l.unitCode;
+    const same = byVisitDay.get(l.visitId + "|" + l.day);
+    if (same) return same;
+    const p = last.get(l.visitId);
+    return p && l.day === p.day + 1 ? p.unitCode : "";
+  };
+}
 
 export interface CodeOwner {
   type: DotcareCodeType;
@@ -31,25 +54,21 @@ export function buildResolver(setup: Setup): Resolver {
   setup.buMappings.filter((m) => m.active).forEach((m) => bu.set(m.dotcareCode, m.businessUnitId));
   const dept = new Map<string, DepartmentMapping>();
   setup.departmentMappings.filter((m) => m.active).forEach((m) => dept.set(m.dotcareCode, m));
-  const groupOfDept = new Map(setup.departmentMappings.filter((m) => m.active).map((m) => [m.departmentId, m.limitGroup] as const));
   const unit = new Map<string, { unit: CareUnit; group: LimitGroup }>();
-  setup.careUnits.filter((u) => u.active).forEach((u) => {
-    const g = groupOfDept.get(u.departmentId);
-    if (g) unit.set(u.dotcareCode, { unit: u, group: g });
-  });
+  setup.careUnits.filter((u) => u.active).forEach((u) => unit.set(u.dotcareCode, { unit: u, group: u.limitGroup }));
   return { account, bu, dept, unit };
 }
 
 /** Every Dotcare code held in Setup, with the record it maps to. */
-export function codeRegistry(setup: Setup, names: { bu: (id: string) => string; dept: (id: string) => string }): CodeOwner[] {
+export function codeRegistry(setup: Setup, names: { bu: (id: string) => string }): CodeOwner[] {
   const out: CodeOwner[] = [];
   setup.accounts.forEach((a) => out.push({ type: "Account", code: a.dotcareCode, recordId: a.id, target: `Account ${a.name}`, active: a.active }));
   setup.buMappings.forEach((m) => out.push({ type: "Business unit", code: m.dotcareCode, recordId: m.id, target: `BU ${names.bu(m.businessUnitId)}`, active: m.active }));
   setup.departmentMappings.forEach((m) =>
-    out.push({ type: "Department", code: m.dotcareCode, recordId: m.id, target: `Department ${names.dept(m.departmentId)}`, active: m.active }),
+    out.push({ type: "Department", code: m.dotcareCode, recordId: m.id, target: `Department ${m.name} · ${GROUP_LABEL[m.limitGroup]}`, active: m.active }),
   );
   setup.careUnits.forEach((u) =>
-    out.push({ type: "Care unit", code: u.dotcareCode, recordId: u.id, target: `Unit ${u.name} (${names.dept(u.departmentId)})`, active: u.active }),
+    out.push({ type: "Care unit", code: u.dotcareCode, recordId: u.id, target: `Unit ${u.name} · ${GROUP_LABEL[u.limitGroup]}`, active: u.active }),
   );
   return out;
 }
@@ -129,14 +148,14 @@ export interface UnmappedCode {
  * left out of every limit calculation until the code is mapped.
  */
 export function unmappedCheck(feed: DotcareFeed, setup: Setup, day: number): { hits: UnmappedHit[]; codes: UnmappedCode[] } {
-  const r = buildResolver(setup);
+  const r = buildResolver(setup), unitOf = unitResolver(feed.nights);
   const lineAgg = new Map<string, { lines: number; charge: number; units: Set<string> }>();
   feed.lines.forEach((l) => {
     if (l.day > day || l.status === "cancelled" || l.source === "plan") return;
     const a = lineAgg.get(l.visitId) || { lines: 0, charge: 0, units: new Set<string>() };
     a.lines++;
     a.charge += l.amount;
-    a.units.add(l.unitCode);
+    a.units.add(unitOf(l));
     lineAgg.set(l.visitId, a);
   });
   const hits: UnmappedHit[] = [];
@@ -149,7 +168,7 @@ export function unmappedCheck(feed: DotcareFeed, setup: Setup, day: number): { h
     if (!r.dept.has(v.deptCode)) hits.push({ ...base, codeType: "Department", code: v.deptCode });
     const units = new Set<string>([v.unitCode, ...agg.units]);
     units.forEach((u) => {
-      if (!r.unit.has(u)) hits.push({ ...base, codeType: "Care unit", code: u, unitCode: u });
+      if (!r.unit.has(u)) hits.push({ ...base, codeType: "Care unit", code: u || "(no unit)", unitCode: u });
     });
   });
   const by = new Map<string, UnmappedCode>();

@@ -20,9 +20,9 @@ export function Mapping() {
   const [form, setForm] = useState<ReactNode>(null);
   const close = () => setForm(null);
   const tab = c.mappingTab;
-  const registry = useMemo(() => codeRegistry(c.data.setup, { bu: c.names.bu, dept: c.names.dept }), [c.data.setup, c.names]);
+  const registry = useMemo(() => codeRegistry(c.data.setup, { bu: c.names.bu }), [c.data.setup, c.names]);
   // Against the Setup as loaded, so codes mapped during the session show as "Mapped".
-  const original = useMemo(() => unmappedCheck(c.data.feed, c.data.initialSetup, c.asof), [c.data.feed, c.data.initialSetup, c.asof]);
+  const original = useMemo(() => c.checkUnmapped(c.data.initialSetup), [c.checkUnmapped, c.data.initialSetup]);
   // Include newly unresolved mappings as well as resolved items from the initial feed.
   const codes = [...new Map([...original.codes, ...c.unmapped.codes].map(u => [u.codeType + "|" + u.code, u])).values()];
   const hits = codes.flatMap(u => u.hits);

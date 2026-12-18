@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { hasLevel, levelScope } from "../../../domain/engine/alerts";
-import { shortDay } from "../../../domain/calendar";
+import { fmtDay, iso, isoToDay, shortDay } from "../../../domain/calendar";
 import { FIELD, RANK, unitLow, valName } from "../../../domain/constants";
 import { cut, fieldValue, filterLines, pathText, rowStatus, sameScope, totals, type CutRow } from "../../../domain/engine/drill";
 import { worse } from "../../../domain/engine/limits";
@@ -9,12 +9,19 @@ import { avg, int, pct, sar, signed } from "../../../domain/format";
 import type { LimitStatus, Scope, ScopeField } from "../../../domain/types";
 import { useData } from "../../../state/AppStore";
 import { Button, Card, Check, Chip, Empty, Field, LevelChip, PageHead, Safety, SearchBox, Segmented, Select } from "../../components/primitives";
-import { KeyStrip, NoRule } from "./common";
+import { KeyStrip, NoRule, NoSource } from "./common";
+import { detailCut, detailTotals, filterDetails, roundingTolerance, type DetailCutRow, type DetailLine } from "../../../domain/engine/snapshots";
 
 interface Row { r: CutRow; k: ScopeField; kid?: ScopeField; depth: number; id: string; scope: Scope; s: LimitStatus; red: number; amber: number; kids: number }
 const PLURAL: Record<string, [string, string]> = { doc: ["doctor", "doctors"], dx: ["diagnosis", "diagnoses"], spec: ["specialty", "specialties"] };
 
+/** Drill-down: patient-level lines, or on SQL snapshot data the details of the as-of DataDate. */
 export function DrillDown() {
+  const c = useData();
+  return c.source === "snapshot" ? <SnapshotDrill /> : <PatientDrill />;
+}
+
+function PatientDrill() {
   const c = useData();
   const f = c.drill, g = c.sel.group, opd = g === "OPD_ER", nights = !opd, w = unitLow(g), cuts = c.perms.cuts;
   const view: ScopeField = cuts.includes(f.view) ? f.view : "spec";
@@ -118,6 +125,116 @@ export function DrillDown() {
           {!q && <Check ok={Math.round(sumC) === Math.round(tot.C) && (!opd || Math.round(tot.byVt.E.c + tot.byVt.F.c + tot.byVt.R.c) === Math.round(tot.C))}>the rows add up to the total charge</Check>}
           {opd && !vt && <span><Chip tone="brand" sm>Counted once</Chip> {int(tot.bothOpdEr)} patients visited both OPD and ER in these days. Each counts once in the total of {int(tot.N)} unique patients, so the visit-type columns add up to more than the total.</span>}
           <span className="note">Patients can add up to more than the total, because one patient can appear in several rows. {!vt && `A row needs at least ${min} ${w} to get a status.`}</span>
+        </div>
+      </Card>
+    </>
+  );
+}
+
+interface SRow { r: DetailCutRow; k: ScopeField; kid?: ScopeField; depth: number; id: string; scope: Scope; s: LimitStatus; kids: number }
+const SNAP_PLURAL: Record<string, [string, string]> = { doc: ["doctor", "doctors"], svc: ["service", "services"] };
+
+/**
+ * Drill-down on the SQL snapshot details (one DataDate). Charge adds up at every level. Patients, average, status and
+ * over / under are exact only for a row that is one source row (one doctor and service in one medical department):
+ * above that, adding the rows would count a patient once per row, so those cells stay empty.
+ */
+function SnapshotDrill() {
+  const c = useData();
+  const f = c.drill, g = c.sel.group, opd = g === "OPD_ER", cuts = c.perms.cuts;
+  const view: ScopeField = cuts.includes(f.view) ? f.view : "spec";
+  const vt = opd && f.vt ? f.vt : null, open = f.open || {};
+  const levels = ({ spec: ["spec", "doc", "svc"], doc: ["doc", "svc"], svc: ["svc"], dx: ["svc"] } as Record<ScopeField, ScopeField[]>)[view].filter((k) => cuts.includes(k));
+  const L = c.rule ? c.rule.limit : 0, min = c.data.setup.general.levelMin;
+  const all = c.detail.lines;
+  const lines = useMemo(() => filterDetails(all, {}, vt), [all, vt]);
+  const tot = useMemo(() => detailTotals(all), [all]);
+  const q = f.q.trim().toLowerCase();
+  const fieldOf = (l: DetailLine, k: ScopeField) => (k === "spec" ? l.spec : k === "doc" ? l.doc : l.svc);
+  const rows: SRow[] = useMemo(() => {
+    if (!c.rule) return [];
+    const out: SRow[] = [];
+    const walk = (ls: DetailLine[], depth: number, scope: Scope, id: string) => {
+      const k = levels[depth], kid = levels[depth + 1];
+      let rs = detailCut(ls, k, L);
+      if (depth === 0 && q) rs = rs.filter((r) => valName(r.v).toLowerCase().includes(q) || (kid && ls.some((l) => fieldOf(l, k) === r.v && valName(fieldOf(l, kid)).toLowerCase().includes(q))));
+      rs.forEach((r) => {
+        const me = id + "/" + k + ":" + r.v, mine = kid ? ls.filter((l) => fieldOf(l, k) === r.v) : [], sc = { ...scope, [k]: r.v };
+        const kids = kid ? new Set(mine.map((l) => fieldOf(l, kid))).size : 0;
+        out.push({ r, k, kid, depth, id: me, scope: sc, s: r.exact ? rowStatus(r.charge, r.n, c.rule!, min) : "nodata", kids });
+        if (kid && (open[me] || (q && depth === 0))) walk(mine, depth + 1, sc, me);
+      });
+    };
+    walk(lines, 0, {}, "");
+    return out;
+  }, [lines, view, open, L, c.rule, min, q, cuts.join()]);
+  const head = <PageHead title="Drill-down" sub={c.title} />;
+  if (c.noSource(g)) return <>{head}<NoSource /></>;
+  if (!c.rule || !c.m) return <>{head}<NoRule /></>;
+  const hot = RANK[worse(c.m.status, c.m.projStatus)] > 0;
+  const mine = (o: { accountId: string; buId: string; group: string }) => o.accountId === c.sel.accountId && o.buId === c.sel.buId && o.group === g;
+  const acts = c.data.ops.actions.filter(mine);
+  const wat = c.data.setup.subscriptions.filter((s) => s.active && s.type === "instant" && hasLevel(s) && (s.accountId === "All" || s.accountId === c.sel.accountId) && (s.buId === "All" || s.buId === c.sel.buId) && (s.group === "All" || s.group === g)).map((s) => ({ scope: levelScope(s) }));
+  const toggle = (x: SRow) => { const id = x.id, o = { ...open }; if (o[id]) Object.keys(o).forEach((k) => k.indexOf(id) === 0 && delete o[k]); else { c.deepen(x.depth ? valName(x.scope[levels[x.depth - 1]] ?? "") : "Drill-down"); o[id] = 1; } c.setDrill({ open: o }); };
+  const top = rows.filter((r) => r.depth === 0), sumC = top.reduce((a, r) => a + r.r.charge, 0), shown = vt ? tot.byVt[vt === "R" ? "R" : "E"] : tot.charge;
+  const sameDay = c.detail.date === iso(c.asof);
+  const vtCards: [VT | null, string, number][] = [[null, "All", tot.charge], ["E", "Outpatient", tot.byVt.E], ["R", "ER", tot.byVt.R]];
+  const dateText = c.detail.date ? fmtDay(isoToDay(c.detail.date)) : "";
+  return (
+    <>
+      {head}
+      <KeyStrip />
+      <p className="note" data-snapshot-date={c.detail.date || ""} style={{ margin: "0 0 10px" }}>
+        {c.detail.loading ? "Loading the details…" : c.detail.error ? <span className="t-red">The details could not be loaded: {c.detail.error}</span>
+          : !c.detail.date ? "There is no snapshot on or before this day."
+          : <>Details of the SQL snapshot of <b>{dateText}</b>{sameDay ? "" : ` (the latest snapshot on or before ${fmtDay(c.asof)})`} · {int(all.length)} rows for this limit.</>}
+      </p>
+      {opd && (
+        <div className="vts" role="group" aria-label="Medical department">
+          {vtCards.map(([k, l, ch]) => <button key={l} type="button" data-vt={k || "all"} aria-pressed={vt === k} onClick={() => c.setDrill({ vt: k })}><b>{l}</b><span className="vc">{sar(ch)}</span><small>{tot.charge ? pct(ch / tot.charge) : "—"} of charge</small></button>)}
+        </div>
+      )}
+      <Card>
+        <div className="toolbar">
+          <Field label="Start from"><Segmented label="Start from" value={view} onChange={(v) => c.setDrill({ view: v, open: {} })} options={cuts.map((k) => [k, FIELD[k]] as [ScopeField, string])} /></Field>
+          <Field label="Search"><SearchBox value={f.q} onChange={(v) => c.setDrill({ q: v })} placeholder={`Search ${levels.map((k) => FIELD[k].toLowerCase()).join(", ")}`} /></Field>
+          <div className="grow" style={{ display: "flex", gap: 8 }}>{Object.keys(open).length > 0 && <Button onClick={() => c.setDrill({ open: {} })}>Close all</Button>}</div>
+        </div>
+        <Safety />
+        <p className="note" style={{ margin: "10px 0" }}>Charge adds up at every level. Patients, average and status are exact only for a row that is one SQL row (one doctor and one service{opd ? " in Outpatient or ER" : ""}). Above that, one patient can appear in several rows, so those cells are left empty. The limit applies to the whole account; a row above it is a place to look, not a breach.</p>
+        {c.detail.loading ? <Empty title="Loading the details…" /> : !rows.length ? <Empty title={q ? "No rows match the search" : "No detail rows for this limit on this date"} /> : (
+          <div className="tw sticky-first"><table className="dt" data-drill={view} data-source="snapshot"><thead>
+            <tr><th>{levels.map((k) => FIELD[k]).join(" › ")}</th><th>Status</th><th className="n">Patients</th><th className="n">Charge (SAR)</th><th className="n">Share</th><th className="n">Average</th><th className="n">Over / under (SAR)</th>{c.perms.createAction && <th></th>}</tr>
+          </thead>
+            <tbody>{rows.map((x) => {
+              const r = x.r, na = acts.filter((a) => sameScope(a.scope, x.scope)).length, nw = wat.filter((a) => sameScope(a.scope, x.scope)).length, miss = Object.values(x.scope).includes(""), nm = pathText(x.scope, valName) || valName(r.v);
+              return (
+                <tr key={x.id} className={"d" + x.depth} data-level={x.k} data-name={r.v} data-exact={r.exact ? "1" : "0"}>
+                  <td><div className="tn" style={{ paddingLeft: x.depth * 26 }}>
+                    {x.kid ? <button type="button" className="tog" aria-expanded={!!open[x.id]} aria-label={(open[x.id] ? "Close " : "Open ") + valName(r.v)} onClick={() => toggle(x)}>{open[x.id] || (q && x.depth === 0) ? "−" : "+"}</button> : <span className="tog off" />}
+                    <div><b>{valName(r.v)}</b>{x.kids > 0 && <small>{x.kids} {SNAP_PLURAL[x.kid!]?.[x.kids === 1 ? 0 : 1] || "rows"} · {int(r.rows)} rows</small>}
+                      {(na > 0 || nw > 0) && <span className="marks">{na > 0 && <button type="button" className="chip brand sm" onClick={() => { c.setAlertTab("actions"); c.go("alerts"); }}>{na} {na === 1 ? "action" : "actions"}</button>}{nw > 0 && <button type="button" className="chip brand sm" onClick={() => c.perms.editSetup ? c.go("subscriptions") : (c.setAlertTab("alerts"), c.go("alerts"))}>Subscription on</button>}</span>}
+                    </div></div></td>
+                  <td>{r.exact ? <LevelChip s={x.s} nights={false} /> : <span className="note">—</span>}</td>
+                  <td className="n">{r.exact ? int(r.n) : <span className="note" title="Not shown: one patient can be in several of these rows">—</span>}</td>
+                  <td className="n"><b>{int(r.charge)}</b></td>
+                  <td className="n">{shown ? pct(r.charge / shown) : "—"}</td>
+                  <td className="n">{r.exact ? avg(r.avg) : "—"}</td>
+                  <td className={"n " + (r.contribution != null && r.contribution > 0 ? "t-red" : "")}>{r.contribution == null ? "—" : <b>{signed(r.contribution)}</b>}</td>
+                  {c.perms.createAction && <td><div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                    <Button size="xs" disabled={miss} title={miss ? "The value is missing in the source" : undefined} aria-label={"Create action for " + nm} onClick={() => c.setActionDraft({ scope: x.scope, level: true, direction: r.contribution != null && r.contribution > 0 && hot ? "Decrease" : "" })}>Action</Button>
+                    {c.perms.editSetup && <Button size="xs" disabled={miss} title={miss ? "The value is missing in the source" : "Add an alert subscription for this row"} aria-label={"Subscribe to alerts for " + nm} onClick={() => c.setSubscriptionDraft({ accountId: c.sel.accountId, buId: c.sel.buId, group: g, scope: x.scope, type: "instant" })}>Alert</Button>}
+                  </div></td>}
+                </tr>
+              );
+            })}</tbody>
+            <tfoot><tr><td>Total{vt ? ` · ${vt === "R" ? "ER" : "Outpatient"}` : ""}</td><td></td><td className="n">{!vt && sameDay ? int(c.m.N) : "—"}</td><td className="n">{int(shown)}</td><td className="n">{shown ? "100%" : "—"}</td><td className="n">{!vt && sameDay ? avg(c.m.avg) : "—"}</td><td className="n">{!vt && sameDay ? signed(c.m.C - L * c.m.N) : "—"}</td>{c.perms.createAction && <td></td>}</tr></tfoot>
+          </table></div>
+        )}
+        <div className="recon">
+          {!q && rows.length > 0 && <Check ok={Math.round(sumC) === Math.round(shown)}>the rows add up to the total charge of the details</Check>}
+          {!vt && sameDay && c.detail.lines.length > 0 && (() => { const gap = tot.charge - c.m.C, fits = Math.abs(gap) <= roundingTolerance(c.detail.lines.length); return <Check ok={fits}>the details add up to the summary charge ({sar(c.m.C)}){Math.abs(gap) < 1 ? "" : fits ? `, within rounding: the details give ${sar(tot.charge)}` : `: the details give ${sar(tot.charge)}`}</Check>; })()}
+          <span className="note">Total patients and average are the SQL summary (each patient counted once). A row needs at least {min} patients to get a status.</span>
         </div>
       </Card>
     </>

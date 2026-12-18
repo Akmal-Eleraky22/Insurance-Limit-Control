@@ -3,7 +3,7 @@
  * or a confirmed contract term. Limits must come from configuration once the tables exist.
  */
 import { pad } from "../../domain/calendar";
-import type { AlertSubscription, BusinessUnit, Department, LimitGroup, LimitRule, Person, Setup } from "../../domain/types";
+import type { AlertSubscription, BusinessUnit, LimitGroup, LimitRule, Person, Setup } from "../../domain/types";
 
 /** Mock rows standing in for the existing Dataverse `businessunit` table. */
 export const MOCK_BUSINESS_UNITS: BusinessUnit[] = [
@@ -11,14 +11,6 @@ export const MOCK_BUSINESS_UNITS: BusinessUnit[] = [
   { id: "bu-2", name: "BU 2 (mock)", active: true },
 ];
 
-/** Mock rows standing in for the existing Departments table. */
-export const MOCK_DEPARTMENTS: Department[] = [
-  { id: "dep-opd", name: "OPD", active: true },
-  { id: "dep-er", name: "ER", active: true },
-  { id: "dep-inp", name: "Inpatient (INP)", active: true },
-  { id: "dep-icu", name: "Intensive Care (ICU)", active: true },
-  { id: "dep-dsu", name: "Day Surgery", active: true },
-];
 
 /** Mock people directory standing in for Dataverse system users and their security roles. Names are illustrative. */
 export const MOCK_PEOPLE: Person[] = [
@@ -38,15 +30,15 @@ export const OPD_UNIT: Record<string, string> = {
 };
 
 export function mkRule(n: number, accountId: string, buId: string, group: LimitGroup, limit: number, o: Partial<LimitRule> = {}): LimitRule {
-  return { id: "LR-" + pad(n), accountId, buId, group, metric: group === "OPD_ER" ? "patient" : "night", limit, amber: 95, red: 100, min: 50, rush: 130, from: "2026-12-01", to: "", status: "Active", ...o };
+  return { id: "LR-" + pad(n), accountId, buId, group, limit, amber: 95, red: 100, min: 50, rush: 130, from: "2026-12-01", to: "", status: "Active", ...o };
 }
 
 export function baseSetup(): Setup {
-  const units: [string, string, string][] = [
-    ...Object.entries(OPD_UNIT).map(([s, c]) => [c, `${s} clinic`, "dep-opd"] as [string, string, string]),
-    ["ER-01", "Emergency", "dep-er"],
-    ["INP-W1", "Ward 1", "dep-inp"], ["INP-W2", "Ward 2", "dep-inp"], ["INP-W3", "Ward 3", "dep-inp"],
-    ["ICU-01", "ICU 1", "dep-icu"], ["ICU-02", "ICU 2", "dep-icu"],
+  const units: [string, string, LimitGroup][] = [
+    ...Object.entries(OPD_UNIT).map(([s, c]) => [c, `${s} clinic`, "OPD_ER"] as [string, string, LimitGroup]),
+    ["ER-01", "Emergency", "OPD_ER"],
+    ["INP-W1", "Ward 1", "INP"], ["INP-W2", "Ward 2", "INP"], ["INP-W3", "Ward 3", "INP"],
+    ["ICU-01", "ICU 1", "ICU"], ["ICU-02", "ICU 2", "ICU"],
   ];
   const sub = (n: number, o: Partial<AlertSubscription>): AlertSubscription =>
     ({ id: "SB-" + pad(n), type: "instant", accountId: "All", buId: "All", group: "All", scope: {}, sendWhen: ["warning", "overLimit"], people: [], teamsLink: "", time: "", active: true, fromDay: 1, ...o });
@@ -70,12 +62,12 @@ export function baseSetup(): Setup {
       { id: "BM-02", businessUnitId: "bu-2", dotcareCode: "BU-02", active: true },
     ],
     departmentMappings: [
-      { id: "DM-01", departmentId: "dep-opd", dotcareCode: "OPD", limitGroup: "OPD_ER", active: true },
-      { id: "DM-02", departmentId: "dep-er", dotcareCode: "ER", limitGroup: "OPD_ER", active: true },
-      { id: "DM-03", departmentId: "dep-inp", dotcareCode: "INP", limitGroup: "INP", active: true },
-      { id: "DM-04", departmentId: "dep-icu", dotcareCode: "ICU", limitGroup: "ICU", active: true },
+      { id: "DM-01", name: "Outpatient (OPD)", dotcareCode: "OPD", limitGroup: "OPD_ER", active: true },
+      { id: "DM-02", name: "Emergency (ER)", dotcareCode: "ER", limitGroup: "OPD_ER", active: true },
+      { id: "DM-03", name: "Inpatient (INP)", dotcareCode: "INP", limitGroup: "INP", active: true },
+      { id: "DM-04", name: "Intensive care (ICU)", dotcareCode: "ICU", limitGroup: "ICU", active: true },
     ],
-    careUnits: units.map(([code, name, dep], i) => ({ id: "CU-" + pad(i + 1), name, dotcareCode: code, departmentId: dep, active: true })),
+    careUnits: units.map(([code, name, limitGroup], i) => ({ id: "CU-" + pad(i + 1), name, dotcareCode: code, limitGroup, active: true })),
     rules: [],
     defaults: { amber: 95, red: 100, min: 50, rush: 130 },
     subscriptions,
@@ -100,7 +92,6 @@ export function baseSetup(): Setup {
       forecastMethod: "trailing7",
       patientReference: 1000,
     },
-    flagMessages: { green: "No restriction", amber: "Review: consider the booking date", red: "Consider next month for clinically flexible visits", newMonth: "New month", none: "No limit account" },
     duplicateAttempts: [],
   };
 }

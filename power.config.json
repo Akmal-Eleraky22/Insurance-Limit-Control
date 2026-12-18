@@ -18,6 +18,26 @@
           "entitySetName": "businessunits",
           "logicalName": "businessunit",
           "isHidden": false
+        },
+        "chargeperuniquepatients": {
+          "entitySetName": "ilc_chargeperuniquepatients",
+          "logicalName": "ilc_chargeperuniquepatient",
+          "isHidden": false
+        },
+        "chargeperuniquepatientdetailses": {
+          "entitySetName": "ilc_chargeperuniquepatientdetailses",
+          "logicalName": "ilc_chargeperuniquepatientdetails",
+          "isHidden": false
+        },
+        "users": {
+          "entitySetName": "systemusers",
+          "logicalName": "systemuser",
+          "isHidden": false
+        },
+        "teams": {
+          "entitySetName": "teams",
+          "logicalName": "team",
+          "isHidden": false
         }
       },
       "environmentVariableName": ""

@@ -3,13 +3,15 @@
  * Each method copies data in and out so callers cannot mutate the store by accident,
  * which is how the Dataverse versions will behave too.
  */
-import type { Operations, PlanState, Prospect, Setup } from "../../domain/types";
+import { DIM } from "../../domain/calendar";
+import type { DotcareFeed, Operations, PlanState, Prospect, Setup } from "../../domain/types";
 import { rnd } from "../../domain/random";
-import type { DotcareFeedRepository, OperationsRepository, PlanningRepository, ReferenceDataRepository, Repositories, SetupCollection, SetupRepository, UserRepository } from "../repositories";
+import type { ChargeSnapshotRepository, DotcareFeedRepository, OperationsRepository, PlanningRepository, ReferenceDataRepository, Repositories, SetupCollection, SetupRepository, UserRepository } from "../repositories";
 import { generateDemoFeed } from "./generator";
 import type { ScenarioDef } from "./scenarios";
-import { baseSetup, MOCK_BUSINESS_UNITS, MOCK_DEPARTMENTS, MOCK_PEOPLE, mkRule } from "./seedSetup";
+import { baseSetup, MOCK_BUSINESS_UNITS, MOCK_PEOPLE, mkRule } from "./seedSetup";
 import { teachingInpIcu, teachingOpdEr } from "./teaching";
+import { createTestSnapshots, noSnapshots } from "./testSnapshots";
 import { generateV7Feed, v7Prospects, v7Setup } from "./v7Replay";
 
 const clone = <T,>(v: T): T => structuredClone(v);
@@ -21,7 +23,7 @@ let v7FeedCache: ReturnType<typeof generateV7Feed> | null = null;
 function demoSetup(): Setup {
   const s = baseSetup();
   let n = 0;
-  const lim: Record<string, [number, number, number]> = { "acc-bupa": [1000, 5000, 6500], "acc-tawn": [1100, 5200, 7400], "acc-medg": [950, 4800, 6800] };
+  const lim: Record<string, [number, number, number]> = { "acc-bupa": [1000, 5000, 6500] };
   Object.entries(lim).forEach(([acc, [o, i, c]]) =>
     ["bu-ahj", "bu-2"].forEach((bu) => {
       s.rules.push(mkRule(++n, acc, bu, "OPD_ER", o));
@@ -34,7 +36,37 @@ function demoSetup(): Setup {
   return s;
 }
 
+/**
+ * Setup for the SQL snapshot data set. The source names contractors and departments, so:
+ *   - each account's code is the contractor name as SQL writes it (until SQL provides a contractor code),
+ *   - the source's department values are mapped to OPD & ER ("OPD & ER" in the summary, "Outpatient" and "ER" in the details),
+ *   - rules are for "All business units", because the source has no business unit.
+ * Only Bupa, as in Dataverse (18 Dec 2026: Bupa is the only insurer in the Account table and every Limit rule and
+ * Alert recipient points to it). The other demo insurers stay in the demo and teaching data sets only.
+ * Limits are the example values of the confirmed rules; change them in Settings › Limit rules.
+ */
+export const SNAPSHOT_ACCOUNT_IDS = ["acc-bupa"];
+export function snapshotSetup(): Setup {
+  const s = baseSetup();
+  s.accounts = s.accounts.filter((a) => SNAPSHOT_ACCOUNT_IDS.includes(a.id)).map((a) => ({ ...a, dotcareCode: a.name }));
+  s.departmentMappings = s.departmentMappings.concat([
+    { id: "DM-05", name: "OPD & ER (SQL summary)", dotcareCode: "OPD & ER", limitGroup: "OPD_ER", active: true },
+    { id: "DM-06", name: "Outpatient (SQL details)", dotcareCode: "Outpatient", limitGroup: "OPD_ER", active: true },
+  ]);
+  let n = 0;
+  const lim: Record<string, [number, number, number]> = { "acc-bupa": [1000, 5000, 6500] };
+  Object.entries(lim).forEach(([acc, [o, i, c]]) => {
+    s.rules.push(mkRule(++n, acc, "All", "OPD_ER", o));
+    s.rules.push(mkRule(++n, acc, "All", "INP", i));
+    s.rules.push(mkRule(++n, acc, "All", "ICU", c));
+  });
+  return s;
+}
+/** The snapshot data set has no patient-level feed: its figures come from the snapshots. */
+const NO_FEED: DotcareFeed = { visits: [], lines: [], nights: [], appointments: [], coverageReview: [], maxDay: DIM, backfill: null };
+
 function scenarioData(id: ScenarioDef["id"]) {
+  if (id === "snap") return { feed: NO_FEED, setup: snapshotSetup() };
   if (id === "t1") return teachingOpdEr();
   if (id === "t2") return teachingInpIcu();
   if (id === "v7") {
@@ -46,6 +78,8 @@ function scenarioData(id: ScenarioDef["id"]) {
 }
 
 export function createMockRepositories(scenario: ScenarioDef): Repositories {
+  if (scenario.id === "snap" && !demoFeedCache) demoFeedCache = generateDemoFeed();
+  const snapshots: ChargeSnapshotRepository = scenario.id === "snap" ? createTestSnapshots(demoFeedCache!, demoSetup(), snapshotSetup().accounts.map((a) => a.name)) : noSnapshots;
   const data = scenarioData(scenario.id);
   let setup: Setup = clone(data.setup);
   let ops: Operations = { acks: {}, actions: [], activity: [], resched: {}, nextMonthRequests: {}, notes: [], monthClose: null };
@@ -53,7 +87,6 @@ export function createMockRepositories(scenario: ScenarioDef): Repositories {
 
   const reference: ReferenceDataRepository = {
     listBusinessUnits: () => later(clone(MOCK_BUSINESS_UNITS)),
-    listDepartments: () => later(clone(MOCK_DEPARTMENTS)),
     listPeople: () => later(clone(MOCK_PEOPLE)),
   };
   // Mock signed-in user: Insurance Admin, with Test tools (switch role, data set, reset, run to close).
@@ -103,5 +136,5 @@ export function createMockRepositories(scenario: ScenarioDef): Repositories {
     loadPlans: () => later(clone(plans)),
     async savePlan(p) { plans[p.ruleKey] = clone(p); },
   };
-  return { reference, user, setup: setupRepo, feed, operations, planning };
+  return { reference, user, setup: setupRepo, feed, snapshots, operations, planning };
 }

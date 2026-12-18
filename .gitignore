@@ -3,3 +3,6 @@ dist
 *.log
 .vite
 e2e-results
+
+# Internal: contains Dataflow ids, kept local only
+docs/DATAVERSE-SOLUTION-REVIEW.md

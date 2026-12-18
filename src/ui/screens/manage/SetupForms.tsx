@@ -28,7 +28,7 @@ interface ShellProps {
 export function SetupForm(p: ShellProps) {
   const c = useData();
   const [errs, setErrs] = useState<string[]>([]);
-  const registry = useMemo(() => codeRegistry(c.data.setup, { bu: c.names.bu, dept: c.names.dept }), [c.data.setup, c.names]);
+  const registry = useMemo(() => codeRegistry(c.data.setup, { bu: c.names.bu }), [c.data.setup, c.names]);
   const check = p.codeCheck ? validateDotcareCode(p.codeCheck.code, p.codeCheck.type, registry, p.codeCheck.recordId) : null;
   const save = async () => {
     const e = (p.validate ? p.validate() : []).filter(Boolean) as string[];
@@ -84,18 +84,20 @@ export function BuMappingForm({ rec, preCode, onClose }: { rec?: BuMapping; preC
   );
 }
 
-export function DepartmentMappingForm({ rec, preCode, departmentId, onClose }: { departmentId?: string; rec?: DepartmentMapping; preCode?: string; onClose: () => void }) {
+/**
+ * A source department code and its limit group. There is no Department table (17 Dec data model): each Dotcare or
+ * SQL department value maps straight to one limit group. The name is for display only.
+ */
+export function DepartmentMappingForm({ rec, preCode, onClose }: { rec?: DepartmentMapping; preCode?: string; onClose: () => void }) {
   const c = useData();
-  const [f, setF] = useState<DepartmentMapping>(rec || { id: nextId(c.data.setup.departmentMappings, "DM-"), departmentId: departmentId || c.data.depts[0]?.id || "", dotcareCode: preCode || "", limitGroup: "OPD_ER", active: true });
+  const [f, setF] = useState<DepartmentMapping>(rec || { id: nextId(c.data.setup.departmentMappings, "DM-"), name: preCode || "", dotcareCode: preCode || "", limitGroup: "OPD_ER", active: true });
   return (
-    <SetupForm title={rec ? `Edit department mapping ${c.names.dept(rec.departmentId)}` : "Map a Dotcare department code"} table="Dotcare code mapping" record={`${f.id} Department ${c.names.dept(f.departmentId)}`} labels={{ departmentId: "Department", dotcareCode: "Dotcare department code", limitGroup: "Limit group", active: "Active" }} old={rec} next={f} onClose={onClose}
-      codeCheck={{ code: f.dotcareCode, type: "Department", recordId: rec?.id || null, label: `Department ${c.names.dept(f.departmentId)}` }}
-      validate={() => [!f.departmentId && "Choose a department.",
-        f.active && c.data.setup.departmentMappings.some(m => m.id !== f.id && m.active && m.departmentId === f.departmentId && m.limitGroup !== f.limitGroup)
-          && "Active codes for the same department must use the same limit group."]} ops={() => [{ kind: "upsert", collection: "departmentMappings", record: f }]}
+    <SetupForm title={rec ? `Edit department mapping ${rec.name}` : "Map a department code"} table="Dotcare code mapping" record={`${f.id} Department ${f.name || f.dotcareCode}`} labels={{ name: "Department name", dotcareCode: "Department code", limitGroup: "Limit group", active: "Active" }} old={rec} next={f} onClose={onClose}
+      codeCheck={{ code: f.dotcareCode, type: "Department", recordId: rec?.id || null, label: `Department ${f.name || "(new)"}` }}
+      validate={() => [!f.name.trim() && "Enter a department name."]} ops={() => [{ kind: "upsert", collection: "departmentMappings", record: { ...f, name: f.name.trim() } }]}
       warn={rec && rec.limitGroup !== f.limitGroup ? "Changing the limit group moves this department's charges to another limit from the next refresh." : null}>
-      <Select label="Department (Dataverse)" value={f.departmentId} onChange={(v) => setF({ ...f, departmentId: v })} options={c.data.depts.map((d) => [d.id, d.name] as [string, string])} hint="From the existing Departments table" />
-      <TextInput label="Dotcare department code" value={f.dotcareCode} hint={codeHint} onChange={(v) => setF({ ...f, dotcareCode: v })} />
+      <TextInput label="Department name" value={f.name} onChange={(v) => setF({ ...f, name: v })} hint="Shown in Settings only" />
+      <TextInput label="Department code" value={f.dotcareCode} hint={codeHint} onChange={(v) => setF({ ...f, dotcareCode: v })} />
       <Select label="Limit group" value={f.limitGroup} onChange={(v) => setF({ ...f, limitGroup: v as LimitGroup })} options={LIMIT_GROUPS.map((g) => [g, `${GROUP_LABEL[g]} · per ${GROUP_UNIT[g] === "night" ? "patient-night" : "unique patient"}`] as [string, string])} hint="OPD and ER share one limit. INP and ICU each have their own." />
       <Select label="Active" value={yn(f.active)} onChange={(v) => setF({ ...f, active: v === "Yes" })} options={["Yes", "No"]} />
     </SetupForm>
@@ -104,17 +106,15 @@ export function DepartmentMappingForm({ rec, preCode, departmentId, onClose }: {
 
 export function CareUnitForm({ rec, preCode, onClose }: { rec?: CareUnit; preCode?: string; onClose: () => void }) {
   const c = useData();
-  const mapped = c.data.setup.departmentMappings.filter((m) => m.active);
-  const [f, setF] = useState<CareUnit>(rec || { id: nextId(c.data.setup.careUnits, "CU-"), name: "", dotcareCode: preCode || "", departmentId: mapped[0]?.departmentId || "", active: true });
-  const grp = mapped.find((m) => m.departmentId === f.departmentId)?.limitGroup;
+  const [f, setF] = useState<CareUnit>(rec || { id: nextId(c.data.setup.careUnits, "CU-"), name: "", dotcareCode: preCode || "", limitGroup: "INP", active: true });
   return (
-    <SetupForm title={rec ? `Edit care unit ${rec.name}` : "Add a care unit"} table="Dotcare code mapping" record={`${f.id} Unit ${f.name || f.dotcareCode}`} labels={{ name: "Unit name", dotcareCode: "Dotcare unit code", departmentId: "Department", active: "Active" }} old={rec} next={f} onClose={onClose}
+    <SetupForm title={rec ? `Edit care unit ${rec.name}` : "Add a care unit"} table="Dotcare code mapping" record={`${f.id} Unit ${f.name || f.dotcareCode}`} labels={{ name: "Unit name", dotcareCode: "Dotcare unit code", limitGroup: "Limit group", active: "Active" }} old={rec} next={f} onClose={onClose}
       codeCheck={{ code: f.dotcareCode, type: "Care unit", recordId: rec?.id || null, label: `Unit ${f.name || "(new)"}` }}
-      validate={() => [!f.name.trim() && "Enter a unit name.", !f.departmentId && "Choose a department."]} ops={() => [{ kind: "upsert", collection: "careUnits", record: { ...f, name: f.name.trim() } }]}
+      validate={() => [!f.name.trim() && "Enter a unit name."]} ops={() => [{ kind: "upsert", collection: "careUnits", record: { ...f, name: f.name.trim() } }]}
       okMsg="Care unit saved. Charges with this unit code are now counted.">
       <TextInput label="Unit name" value={f.name} onChange={(v) => setF({ ...f, name: v })} />
       <TextInput label="Dotcare unit code" value={f.dotcareCode} hint={codeHint} onChange={(v) => setF({ ...f, dotcareCode: v })} />
-      <Select label="Department" value={f.departmentId} onChange={(v) => setF({ ...f, departmentId: v })} options={mapped.map((m) => [m.departmentId, c.names.dept(m.departmentId)] as [string, string])} hint={grp ? `Charges on this unit count toward ${GROUP_LABEL[grp]}${GROUP_UNIT[grp] === "night" ? " (per patient-night)" : " (per unique patient)"}` : "Only departments with a Dotcare mapping are listed"} />
+      <Select label="Limit group" value={f.limitGroup} onChange={(v) => setF({ ...f, limitGroup: v as LimitGroup })} options={LIMIT_GROUPS.map((g) => [g, `${GROUP_LABEL[g]} · per ${GROUP_UNIT[g] === "night" ? "patient-night" : "unique patient"}`] as [string, string])} hint="A charge counts in the unit where the patient was on its service date." />
       <Select label="Active" value={yn(f.active)} onChange={(v) => setF({ ...f, active: v === "Yes" })} options={["Yes", "No"]} />
     </SetupForm>
   );
@@ -136,19 +136,19 @@ const n0 = (v: number | "") => (v === "" ? 0 : v);
  */
 export function RuleForm({ rec, preset, onClose }: { rec?: LimitRule; preset?: { accountId: string; buId: string; group: LimitGroup }; onClose: () => void }) {
   const c = useData(), s = c.data.setup;
-  const [f, setF] = useState<LimitRule>(rec || { id: nextId(s.rules, "LR-"), accountId: preset?.accountId ?? s.accounts[0]?.id ?? "", buId: preset?.buId ?? "All", group: preset?.group ?? "OPD_ER", metric: GROUP_UNIT[preset?.group ?? "OPD_ER"], limit: 0, ...s.defaults, from: "2026-12-01", to: "", status: "Active" });
+  const [f, setF] = useState<LimitRule>(rec || { id: nextId(s.rules, "LR-"), accountId: preset?.accountId ?? s.accounts[0]?.id ?? "", buId: preset?.buId ?? "All", group: preset?.group ?? "OPD_ER", limit: 0, ...s.defaults, from: "2026-12-01", to: "", status: "Active" });
   const ov = f.from ? overlap(s, f, rec?.id) : null;
   const name = `${c.names.account(f.accountId)} · ${f.buId === "All" ? "All business units" : c.names.bu(f.buId)} · ${GROUP_LABEL[f.group]}`;
   const decimals = (v: number) => Math.round(v * 100) === v * 100;
   return (
     <SetupForm title={rec ? `Edit limit rule ${rec.id}` : "Add rule"} saveLabel="Save rule" table="Limit rule" record={`${f.id} ${name}`} old={rec} next={f} onClose={onClose}
-      labels={{ accountId: "Account", buId: "Business unit", group: "Limit group", metric: "Counted per", limit: "Limit per patient or night (SAR)", amber: "Warning from (% of limit)", red: "Over limit from (% of limit)", min: "Patients or nights needed for a status", rush: "Busy day above (% of a normal day)", from: "Valid from", to: "Valid to" }}
+      labels={{ accountId: "Account", buId: "Business unit", group: "Limit group", limit: "Limit per patient or night (SAR)", amber: "Warning from (% of limit)", red: "Over limit from (% of limit)", min: "Patients or nights needed for a status", rush: "Busy day above (% of a normal day)", from: "Valid from", to: "Valid to" }}
       validate={() => [!f.accountId && "Choose an account.", !(f.limit > 0) && "Limit per patient or night must be above 0.", f.limit > 0 && !decimals(f.limit) && "Limit per patient or night has at most 2 decimals.", ...thresholdErrors(f), !f.from && "Enter Valid from.", !!f.to && f.to < f.from && "Valid to must be on or after Valid from.", ov && "Another rule already covers these dates. Set its Valid to first."]}
       ops={() => [{ kind: "upsert", collection: "rules", record: f }]}>
       <Select label="Account" value={f.accountId} onChange={(v) => setF({ ...f, accountId: v })} options={s.accounts.map((a) => [a.id, a.name] as [string, string])} />
       <Select label="Business unit" value={f.buId} onChange={(v) => setF({ ...f, buId: v })} options={[["All", "All business units"] as [string, string]].concat(c.data.bus.map((b) => [b.id, b.name] as [string, string]))} />
-      <Field wide label="Limit group"><div className="checks" role="radiogroup" aria-label="Limit group">{LIMIT_GROUPS.map((g) => <label key={g} className="check"><input type="radio" name="limit-group" checked={f.group === g} onChange={() => setF({ ...f, group: g, metric: GROUP_UNIT[g] })} />{g === "OPD_ER" ? "OPD & ER (one shared limit, per unique patient)" : `${GROUP_LABEL[g]} (own limit, per patient-night)`}</label>)}</div></Field>
-      <NumberInput label="Limit per patient or night (SAR)" hint={f.metric === "night" ? `Per ${GROUP_LABEL[f.group]} patient-night` : "Per unique patient across OPD and ER"} value={f.limit || ""} step={0.01} onChange={(v) => setF({ ...f, limit: n0(v) })} />
+      <Field wide label="Limit group"><div className="checks" role="radiogroup" aria-label="Limit group">{LIMIT_GROUPS.map((g) => <label key={g} className="check"><input type="radio" name="limit-group" checked={f.group === g} onChange={() => setF({ ...f, group: g })} />{g === "OPD_ER" ? "OPD & ER (one shared limit, per unique patient)" : `${GROUP_LABEL[g]} (own limit, per patient-night)`}</label>)}</div></Field>
+      <NumberInput label="Limit per patient or night (SAR)" hint={GROUP_UNIT[f.group] === "night" ? `Per ${GROUP_LABEL[f.group]} patient-night` : "Per unique patient across OPD and ER"} value={f.limit || ""} step={0.01} onChange={(v) => setF({ ...f, limit: n0(v) })} />
       <NumberInput label="Patients or nights needed for a status" hint="Below this, the status shows Not enough data." value={f.min} onChange={(v) => setF({ ...f, min: n0(v) })} />
       <NumberInput label="Warning from (% of limit)" value={f.amber} onChange={(v) => setF({ ...f, amber: n0(v) })} />
       <NumberInput label="Over limit from (% of limit)" value={f.red} onChange={(v) => setF({ ...f, red: n0(v) })} />
