@@ -29,7 +29,7 @@ const bad = async (where) => {
   ok(`Agreed words only (no Green, Amber, Red, Utilization, Headroom, Ceiling, Rush) · ${where}`, !w, w ? t.slice(Math.max(0, w.index - 50), w.index + 30).replace(/\s+/g, " ") : "");
 };
 const nav = async (id) => { await page.evaluate((i) => { window.location.hash = "#/" + i; }, id); await page.waitForTimeout(350); };
-const heading = () => page.locator(".page-head h1").first().innerText();
+const heading = () => page.locator(".topbar h1").first().innerText();
 const menu = page.locator("#app-nav");
 const linkRaw = (name) => menu.getByRole("link", { name: typeof name === "string" ? new RegExp("^" + name) : name });
 /** A menu link; opens its group first when the group is closed (Talent Acquisition opens only the current group). */
@@ -48,6 +48,28 @@ const num = (s) => +((s || "").match(/\d+/) || [0])[0];
 const bell = async () => num(await page.locator(".topbar .round-btn .dot").innerText().catch(() => "0"));
 const menuBadge = async () => num(await link("Alerts & actions").locator("b").innerText().catch(() => "0"));
 
+/** The app's own dropdown: open it, then click the option by its text (a string) or by its value ({ value }). */
+const choose = async (trigger, what) => {
+  await trigger.click();
+  const list = page.getByRole("listbox");
+  await list.waitFor();
+  await (typeof what === "string" ? list.getByRole("option", { name: what, exact: true }) : list.locator(`[role="option"][data-value="${what.value}"]`)).click();
+};
+const valueOf = (trigger) => trigger.getAttribute("data-value");
+/* The "As of" day is a calendar (data-value is the date). asOfDay() reads its day number; pickAsOf(n) clicks that day in the calendar. */
+const asOfBox = () => page.locator('button[aria-label="As of"]');
+const asOfDay = async () => String(+(await valueOf(asOfBox())).slice(-2));
+const pickAsOf = async (n) => { await asOfBox().click(); await page.locator('.dp-pop [data-iso="2026-12-' + String(n).padStart(2, "0") + '"]').click(); };
+/** What a dropdown offers: the texts of its options (or their values), read by opening it and closing it again with Escape. */
+const optionsOf = async (trigger, what = "text") => {
+  await trigger.click();
+  const list = page.getByRole("listbox");
+  await list.waitFor();
+  const out = what === "value" ? await list.locator('[role="option"]').evaluateAll((o) => o.map((x) => x.dataset.value)) : (await list.getByRole("option").allInnerTexts()).map((t) => t.trim());
+  await page.keyboard.press("Escape");
+  return out;
+};
+
 /** Test tools (mock data only): role, data set, later phases, reset, run to close. */
 const tools = async (fn) => {
   await menu.getByRole("button", { name: /Test tools/ }).click();
@@ -56,12 +78,11 @@ const tools = async (fn) => {
   if (await dialog.count()) await page.keyboard.press("Escape");
   await page.waitForTimeout(300);
 };
-const actAs = (label) => tools(() => page.getByLabel("Act as (security role)").selectOption({ label }));
-const dataSet = (id) => tools(() => page.getByLabel("Data set").selectOption(id));
+const actAs = (label) => tools(() => choose(page.getByLabel("Act as (security role)"), label));
+const dataSet = (id) => tools(() => choose(page.getByLabel("Data set"), { value: id }));
 const mapTo = async (code, part) => {
-  const sel = page.getByLabel(`Map ${code} to`);
-  const v = await sel.evaluate((s, p) => [...s.options].find((o) => o.value && o.text.includes(p))?.value, part);
-  await sel.selectOption(v);
+  await page.getByLabel(`Map ${code} to`).click();
+  await page.getByRole("listbox").getByRole("option").filter({ hasText: part }).first().click();
   await page.getByRole("button", { name: `Save mapping for ${code}` }).click();
   await page.waitForTimeout(350);
 };
@@ -78,7 +99,8 @@ await menu.getByRole("button", { name: /^Settings/ }).click();
 const menuText = await menu.innerText();
 ok("B1: Settings group (admin) has Limit rules, Alert subscriptions, System settings, Activity log", ["Limit rules", "Alert subscriptions", "System settings", "Activity log"].every((n) => menuText.includes(n)) && /Settings[\s\S]*Limit rules[\s\S]*Alert subscriptions[\s\S]*System settings[\s\S]*Activity log/.test(menuText));
 ok("B1: eight menu destinations, later-phase screens hidden", await menu.locator("a").count() === 8 && !(await menu.innerText()).includes("Patients"));
-ok("No Synapse rail; title is Insurance Limit Control", await page.locator(".sidebar-systems, aside.sidebar").count() === 0 && (await page.locator(".topbar h1").innerText()) === "Insurance Limit Control");
+ok("No Synapse rail; the app header starts with Insurance Limit Control, then the trail and the page title", await page.locator(".sidebar-systems, aside.sidebar").count() === 0 && (await page.locator(".topbar .crumbs li").first().innerText()) === "Insurance Limit Control" && (await page.locator(".topbar h1").innerText()) === "Overview");
+ok("The side menu has no scrollbar", await page.locator("#app-nav").evaluate((e) => getComputedStyle(e).scrollbarWidth === "none"));
 ok("Sidebar matches Talent Acquisition sizes", await menu.evaluate((n) => { const r = n.getBoundingClientRect(), a = n.querySelector(".sidenav-child.is-current"), cs = getComputedStyle(a), g = getComputedStyle(n.querySelector(".sidenav-item"));
   return Math.round(r.width) === 232 && g.minHeight === "46px" && g.fontSize === "15px" && cs.backgroundColor === "rgb(217, 243, 234)" && cs.color === "rgb(18, 110, 92)" && getComputedStyle(n).borderRadius === "16px"; }));
 const toggleNav = page.getByRole("button", { name: /sections menu/ });
@@ -102,9 +124,9 @@ ok("B6: Unmapped KPI card removed; slim link shown to the admin", !(await page.l
 await page.locator(".ctx .seg button", { hasText: "ICU" }).click();
 ok("B3: Department = ICU shows only that column", await page.locator("[data-overview] thead th").count() === 2);
 await page.locator(".ctx .seg button", { hasText: "All" }).click();
-await page.locator(".ctx select").first().selectOption({ label: "Bupa" });
+await choose(page.locator(".ctx [role=combobox]").first(), "Bupa");
 ok("B3: Account = Bupa shows only Bupa rows", await rows.count() === 2 && (await rows.allInnerTexts()).every((t) => t.includes("Bupa")));
-await page.locator(".ctx select").first().selectOption({ label: "All accounts" });
+await choose(page.locator(".ctx [role=combobox]").first(), "All accounts");
 await bad("Overview");
 await page.locator('[data-cell="acc-bupa|bu-ahj|OPD_ER"]').click();
 await page.waitForSelector(".say");
@@ -154,28 +176,32 @@ ok("Browser Forward re-opens specialty and doctor", await page.locator("tr.d1 .t
 await page.getByLabel("Show split by visit type").check();
 ok("B11: visit-type split adds six columns under grouped headers", await page.locator("[data-drill] thead th").count() > 7 && await page.locator("[data-drill] tr.grp").count() === 1);
 await page.getByLabel("Show split by visit type").uncheck();
+await page.getByLabel("Dates", { exact: true }).click();
+await page.locator('.dp-pop [data-iso="2026-12-10"]').click();
+ok("Range calendar: after the first day, the days before it are greyed out (the last day cannot come first)", (await page.locator('.dp-pop [data-iso="2026-12-09"]').getAttribute("aria-disabled")) === "true" && (await page.locator('.dp-pop [data-iso="2026-12-11"]').getAttribute("aria-disabled")) === null);
+await page.keyboard.press("Escape");
 const doc2 = page.locator('tr.d1[data-level="doc"]').first();
 await doc2.getByRole("button", { name: /^Subscribe to alerts/ }).click();
 await dialog.waitFor();
 const popup = await dialog.innerText();
 ok("Drill row Alert opens 'Put an alert on <row>' with the safety note, the scope with the row's path, and the row's status today", popup.includes("Put an alert on") && popup.includes("Clinical safety") && popup.includes("Bupa · AHJ · OPD & ER") && popup.includes(specName) && /Now:[\s\S]*this month to date|Now:[\s\S]*(too few|No status)/.test(popup));
 ok("The popup is short: Alert when the average is, Send to, Teams chat or channel, Cancel and Save alert (no people list)", await dialog.getByLabel("Alert when the average is").count() === 1 && await dialog.getByLabel("Send to").count() === 1 && await dialog.getByLabel("Teams chat or channel (optional)").count() === 1 && await dialog.getByRole("checkbox").count() === 0 && await dialog.getByRole("button", { name: "Save alert" }).count() === 1 && await dialog.getByRole("button", { name: "Cancel" }).count() === 1);
-ok("Alert when offers the two level alert types: Warning and Over limit", JSON.stringify(await dialog.getByLabel("Alert when the average is").locator("option").evaluateAll((o) => o.map((x) => x.value))) === '["warning","overLimit"]');
-const nowChip = await dialog.locator("[data-row-alert-now] .chip").innerText(), when0 = await dialog.getByLabel("Alert when the average is").inputValue(), note0 = await dialog.locator("[data-row-alert-note]").innerText();
+ok("Alert when offers the two level alert types: Warning and Over limit", JSON.stringify(await optionsOf(dialog.getByLabel("Alert when the average is"), "value")) === '["warning","overLimit"]');
+const nowChip = await dialog.locator("[data-row-alert-now] .chip").innerText(), when0 = await valueOf(dialog.getByLabel("Alert when the average is")), note0 = await dialog.locator("[data-row-alert-note]").innerText();
 ok("The default choice follows today's status, and the note says when it is already the case", nowChip.includes("Above limit") ? when0 === "overLimit" && note0.startsWith("This is already the case") : nowChip.includes("Warning") ? when0 === "warning" && note0.startsWith("This is already the case") : when0 === "warning" && !note0.startsWith("This is already the case"), nowChip + " / " + when0);
-const sendTo = await dialog.getByLabel("Send to").locator("option").allInnerTexts();
+const sendTo = await optionsOf(dialog.getByLabel("Send to"));
 ok("B4b: doctor-level alert offers only the Insurance team and OPD Coordinators of the BU", sendTo.includes("Insurance team") && !sendTo.includes("Management") && !sendTo.includes("Contact Center lead"), sendTo.join());
 await dialog.getByLabel("Teams chat or channel (optional)").fill("http://example.com/x");
 await dialog.getByRole("button", { name: "Save alert" }).click();
-ok("A Teams link must start with the Teams address", (await dialog.locator(".errors").innerText()).includes("The Teams link must start with https://teams.microsoft.com/"));
+ok("A Teams link must start with the Teams address: the box turns red and says so under it", (await dialog.locator(".hint.err").innerText()).includes("https://teams.microsoft.com/") && await dialog.getByLabel("Teams chat or channel (optional)").evaluate((e) => e.classList.contains("err")));
 await dialog.getByLabel("Teams chat or channel (optional)").fill("");
-await dialog.getByLabel("Send to").selectOption("Insurance team");
+await choose(dialog.getByLabel("Send to"), "Insurance team");
 await dialog.getByRole("button", { name: "Save alert" }).click();
 await page.waitForTimeout(400);
 ok("Doctor-level alert saved and marked on the row", (await toast()).includes("Alert added") && (await page.locator('tr.d1[data-level="doc"]').first().innerText()).includes("Subscription on"));
 await page.locator('tr.d0 button[aria-label^="Subscribe to alerts for"]').first().click();
 await dialog.waitFor();
-const sendTo0 = await dialog.getByLabel("Send to").locator("option").allInnerTexts();
+const sendTo0 = await optionsOf(dialog.getByLabel("Send to"));
 ok("A specialty alert can also go to Management and the Contact Center lead", sendTo0.includes("Insurance team") && sendTo0.includes("Management") && sendTo0.includes("Contact Center lead"), sendTo0.join());
 await page.keyboard.press("Escape");
 await dialog.waitFor({ state: "detached" });
@@ -228,7 +254,9 @@ await link("Limit rules").click();
 await page.waitForSelector("[data-rules]");
 const hdr = await page.locator("[data-rules] thead th").allInnerTexts();
 ok("B4a: table headers as specified", ["Account", "Business unit", "Limit group", "Limit per patient or night (SAR)", "Warning from (% of limit)", "Over limit from (% of limit)", "Patients or nights needed for a status", "Busy day above (% of a normal day)", "Valid from", "Valid to"].every((h, i) => hdr[i] === h), hdr.join(" | "));
-ok("B4a: page frame Settings · Limit rules, Admin only, no filter bar", await heading() === "Settings · Limit rules" && (await page.locator(".page-head p").innerText()) === "Admin only" && await page.locator(".ctx").count() === 0);
+ok("B4a: page frame Limit rules, Admin only, no filter bar", await heading() === "Limit rules" && (await page.locator(".page-head p").innerText()) === "Admin only" && await page.locator(".ctx").count() === 0);
+ok("The app header has the breadcrumb above the bold title: Insurance Limit Control › Settings › Limit rules, the last crumb is the page", JSON.stringify(await page.locator(".topbar .crumbs li").allInnerTexts()) === JSON.stringify(["Insurance Limit Control", "Settings", "Limit rules"]) && (await page.locator(".topbar .crumbs [aria-current=page]").innerText()) === "Limit rules" && await page.locator(".topbar h1").evaluate((e) => +getComputedStyle(e).fontWeight >= 600));
+ok("The page body has no breadcrumb and no second title", await page.locator("main .crumbs, main h1").count() === 0);
 ok("Limits: OPD & ER shared, INP and ICU separate (three columns, no separate OPD or ER limit)", await page.locator("[data-limit-matrix] thead th.gl").count() === 3 && (await page.locator("[data-limit-matrix]").innerText()).includes("OPD & ER · shared limit"));
 const shown = await page.locator("[data-rules] tbody tr").count();
 await page.getByLabel("Show expired").check();
@@ -240,10 +268,68 @@ await dialog.getByRole("button", { name: "Save rule" }).click();
 await page.waitForTimeout(300);
 ok("B4a: rule saved", (await page.locator('[data-rule="LR-01"]').innerText()).includes("90%"));
 await page.getByRole("button", { name: "Add rule" }).click();
-await page.getByLabel("Business unit").selectOption({ label: "AHJ" });
+await dialog.waitFor();
+ok("A form that has just opened shows nothing in red", await dialog.locator(".hint.err, .input.err, .field.bad").count() === 0);
+await choose(page.getByLabel("Business unit"), "AHJ");
+/* Dropdowns and the date picker are the app's own, not the browser's. */
+ok("Dropdowns are the app's own list: no native select on the page", await page.locator("select").count() === 0);
+await page.getByLabel("Business unit").click();
+ok("The dropdown opens a themed list of options", (await page.getByRole("listbox").getByRole("option").count()) > 1 && await page.locator(".dd-list").count() === 1);
+await page.keyboard.press("Escape");
+ok("Escape closes the list and keeps the dialog open", await page.getByRole("listbox").count() === 0 && await dialog.count() === 1);
+/* Floating labels: inside an empty box, on its border once the box has focus or a value. */
+const limField = dialog.locator(".field.float").filter({ hasText: "Limit per patient or night (SAR)" }).first(), limLabel = limField.locator("label").first(), limBox = page.getByLabel("Limit per patient or night (SAR)");
+const labelGap = async () => (await limLabel.boundingBox()).y - (await limBox.boundingBox()).y;
+const gapEmpty = await labelGap();
+await limBox.focus(); await page.waitForTimeout(350);
+ok("Inputs have floating labels: inside the empty box, on the border once it has focus", await dialog.locator(".field.float").count() >= 8 && gapEmpty > 6 && (await labelGap()) < 0, gapEmpty + " → " + await labelGap());
+await limBox.fill("1234");
+ok("A box with a value keeps its label on the border", await limField.evaluate((e) => e.classList.contains("filled")));
+await limBox.fill("");
+ok("Valid from is the app's own date field, not a native date input", await page.locator('input[type="date"]').count() === 0 && (await page.getByLabel("Valid from").getAttribute("data-value")) === "2026-12-01");
+await page.getByLabel("Valid from").click();
+ok("Valid from opens the app's own calendar", await page.locator(".dp-pop").count() === 1 && (await page.locator(".dp-pop .dp-day").count()) === 42 && (await page.locator(".dp-pop").innerText()).includes("December 2026"));
+await page.locator('.dp-pop [data-iso="2026-12-15"]').click();
+ok("A day chosen in the calendar sets the date and closes it", (await page.getByLabel("Valid from").getAttribute("data-value")) === "2026-12-15" && await page.locator(".dp-pop").count() === 0);
+await page.getByLabel("Valid from").click();
+await page.getByRole("button", { name: "Next month" }).click();
+ok("The calendar moves to the next month", (await page.locator(".dp-pop").innerText()).includes("January 2027"));
+await page.keyboard.press("Escape");
+ok("Escape closes the calendar and keeps the dialog open", await page.locator(".dp-pop").count() === 0 && await dialog.count() === 1);
+await page.getByLabel("Valid from").click();
+await page.getByRole("button", { name: "Previous month" }).click().catch(() => undefined);
+await page.locator('.dp-pop [data-iso="2026-12-01"]').click();
+ok("Valid from is back to 1 Dec 2026", (await page.getByLabel("Valid from").getAttribute("data-value")) === "2026-12-01");
 await page.getByLabel("Limit per patient or night (SAR)").fill("1000");
 await dialog.getByRole("button", { name: "Save rule" }).click();
-ok("B4a: overlapping dates refused with the agreed message", (await dialog.locator(".errors").innerText()).includes("Another rule already covers these dates. Set its Valid to first."));
+ok("B4a: overlapping dates refused with the agreed message", (await dialog.locator(".hint.err").allInnerTexts()).join(" ").includes("Another rule already covers these dates. Set its Valid to first."));
+/* Validation: every wrong field turns red and says why under it; Valid to cannot be before Valid from. */
+{
+  const msgs = async () => (await dialog.locator(".hint.err").allInnerTexts()).join(" | ");
+  const red = (label) => page.getByLabel(label).evaluate((e) => e.classList.contains("err"));
+  ok("The overlap message sits under Valid to, which is red", await red("Valid to (optional)"));
+  await page.getByLabel("Limit per patient or night (SAR)").fill("");
+  await page.getByLabel("Warning from (% of limit)").fill("250");
+  await dialog.getByRole("button", { name: "Save rule" }).click();
+  await page.waitForTimeout(200);
+  const m = await msgs();
+  ok("Save marks every wrong field red with a friendly message under it", await red("Limit per patient or night (SAR)") && await red("Warning from (% of limit)") && m.includes("Please enter the limit in SAR.") && m.includes("Please enter a number between 1% and 199%."), m);
+  ok("The top of the form says how many fields need attention", (await dialog.locator(".errors").innerText()).includes("fields need your attention"));
+  ok("Focus goes to the first red field", await page.evaluate(() => document.activeElement?.getAttribute("aria-label")) === "Limit per patient or night (SAR)");
+  await page.getByLabel("Limit per patient or night (SAR)").fill("1000");
+  ok("Fixing a field takes its red and its message away", !(await red("Limit per patient or night (SAR)")) && !(await msgs()).includes("Please enter the limit"));
+  await page.getByLabel("Warning from (% of limit)").fill("80");
+  await page.getByLabel("Valid to (optional)").click();
+  await page.locator('.dp-pop [data-iso="2026-12-20"]').click();
+  await page.getByLabel("Valid from").click();
+  await page.locator('.dp-pop [data-iso="2026-12-25"]').click();
+  const d = await msgs();
+  ok("Valid to before Valid from: both dates red, friendly message under Valid to", await red("Valid to (optional)") && await red("Valid from") && d.includes("Valid to can't be before Valid from (25 Dec 2026). Pick 25 Dec 2026 or a later day, or clear the date to keep the rule running."), d);
+  await page.getByLabel("Valid to (optional)").click();
+  ok("In the Valid to calendar the days before Valid from are greyed out", (await page.locator('.dp-pop [data-iso="2026-12-24"]').getAttribute("aria-disabled")) === "true" && (await page.locator('.dp-pop [data-iso="2026-12-26"]').getAttribute("aria-disabled")) === null);
+  await page.locator('.dp-pop [data-iso="2026-12-28"]').click();
+  ok("A Valid to on or after Valid from takes the date message away", !(await msgs()).includes("can't be before"));
+}
 await dialog.getByRole("button", { name: "Cancel" }).click();
 await shot("02-rules");
 await bad("Limit rules");
@@ -257,16 +343,28 @@ ok("B4b/B5: Last summaries sent card replaces the Scheduled summaries tab", (awa
 await page.getByRole("button", { name: "Add subscription" }).click();
 {
   const sendWhen = dialog.getByLabel("Send when");
-  const opts = (await sendWhen.locator("option").allInnerTexts()).map((t) => t.trim());
-  ok("B4b: Send when is a single choice of the four alert types", (await sendWhen.evaluate((e) => e.tagName)) === "SELECT" && opts.join("|") === "Warning|Over limit|Expected warning|Expected over limit" && (await dialog.getByRole("checkbox", { name: /^(Warning|Over limit)$/ }).count()) === 0, opts.join("|"));
+  const opts = await optionsOf(sendWhen);
+  ok("B4b: Send when is a single choice of the four alert types", (await sendWhen.getAttribute("role")) === "combobox" && opts.join("|") === "Warning|Over limit|Expected warning|Expected over limit" && (await dialog.getByRole("checkbox", { name: /^(Warning|Over limit)$/ }).count()) === 0, opts.join("|"));
 }
-await page.getByLabel("Account").selectOption({ label: "Bupa" });
-await page.getByLabel("Business unit").selectOption({ label: "AHJ" });
-await page.getByLabel("Limit group").selectOption({ label: "OPD & ER" });
-await dialog.getByRole("checkbox", { name: /Insurance Analyst B/ }).check();
+await dialog.getByRole("button", { name: "Save subscription" }).click();
+ok("A subscription with nobody to send to is refused under People, and the Teams box is red too", (await dialog.locator(".hint.err").allInnerTexts()).join(" ").includes("Please choose at least one person, or add a Teams link below.") && await page.getByLabel("Teams chat or channel link (optional)").evaluate((e) => e.classList.contains("err")));
+await choose(page.getByLabel("Account"), "Bupa");
+await choose(page.getByLabel("Business unit"), "AHJ");
+await choose(page.getByLabel("Limit group"), "OPD & ER");
+/* People: a dropdown that opens a list of tick boxes (not a long list in the form). */
+ok("People is a dropdown, not a list of tick boxes in the form", await dialog.getByRole("combobox", { name: "People" }).count() === 1 && await dialog.getByRole("checkbox").count() === 0);
+await dialog.getByRole("combobox", { name: "People" }).click();
+ok("The People list opens with tick options and a count", await page.getByRole("listbox", { name: "People" }).getByRole("option").count() > 3 && (await page.locator(".ms-foot").innerText()).includes("None selected"));
+await page.getByRole("option", { name: /Insurance Analyst B/ }).click();
+await page.getByRole("option", { name: /Insurance Analyst A/ }).click();
+ok("Ticking keeps the list open and counts the choices", await page.locator(".ms-pop").count() === 1 && (await page.locator(".ms-foot").innerText()).includes("2 selected"));
+await page.getByRole("option", { name: /Insurance Analyst A/ }).click();
+ok("Ticking again removes the person", (await page.locator(".ms-foot").innerText()).includes("1 selected"));
+await page.keyboard.press("Escape");
+ok("Escape closes the list and keeps the dialog open; the box names the person", await page.locator(".ms-pop").count() === 0 && await dialog.count() === 1 && (await dialog.getByRole("combobox", { name: "People" }).innerText()).includes("Insurance Analyst B"));
 await page.getByLabel("Teams chat or channel link (optional)").fill("https://example.com/x");
 await dialog.getByRole("button", { name: "Save subscription" }).click();
-ok("B4b: Teams link must start with https://teams.microsoft.com/", (await dialog.locator(".errors").innerText()).includes("https://teams.microsoft.com/"));
+ok("B4b: Teams link must start with https://teams.microsoft.com/", (await dialog.locator(".hint.err").allInnerTexts()).join(" ").includes("https://teams.microsoft.com/"));
 await page.getByLabel("Teams chat or channel link (optional)").fill("");
 await dialog.getByRole("button", { name: "Save subscription" }).click();
 await page.waitForTimeout(300);
@@ -277,7 +375,7 @@ await page.waitForTimeout(300);
 ok("B4b: a subscription can be turned off (with confirm)", (await page.locator('[data-subscription="SB-04"]').innerText()).includes("Off"));
 await page.locator('[data-subscription="SB-01"] td').nth(7).locator("button").click();
 await page.waitForSelector("[data-activity]");
-ok("B4b: Last sent opens the Activity log filtered to that subscription", await heading() === "Settings · Activity log" && (await page.locator("[data-activity] tbody tr").allInnerTexts()).every((r) => r.includes("SB-01")));
+ok("B4b: Last sent opens the Activity log filtered to that subscription", await heading() === "Activity log" && (await page.locator("[data-activity] tbody tr").allInnerTexts()).every((r) => r.includes("SB-01")));
 await page.getByRole("button", { name: "Back to Alert subscriptions", exact: true }).click();
 await bad("Alert subscriptions");
 
@@ -310,7 +408,7 @@ await page.locator(".page-head button", { hasText: "Add account" }).click();
 await page.getByLabel("Account name").fill("Another insurer");
 await page.getByLabel("Dotcare account code").fill("ACC-BUPA");
 await dialog.getByRole("button", { name: "Save" }).click();
-ok("Dotcare codes must be unique: duplicate refused", (await dialog.locator(".errors").innerText()).includes("already used"));
+ok("Dotcare codes must be unique: duplicate refused, under the code box, which is red", (await dialog.locator(".hint.err").allInnerTexts()).join(" ").includes("already used") && await page.getByLabel("Dotcare account code").evaluate((e) => e.classList.contains("err")));
 await dialog.getByRole("button", { name: "Cancel" }).click();
 await bad("System settings");
 /* Data model 17 Dec: no Department table. Department codes map straight to a limit group. */
@@ -328,17 +426,29 @@ await bad("Departments and care units");
 await link("Activity log").click();
 await page.waitForSelector("[data-activity]");
 ok("B4d: read only (no edit or delete)", await page.locator("[data-activity] button").count() === 0);
-await page.locator(".qchip", { hasText: /^Rule changed/ }).click();
+ok("Activity log: Event type is a dropdown (no chips) listing All events and every event", await page.locator("[data-activity]").count() === 1 && await page.getByLabel("Event type", { exact: true }).count() === 1 && await page.locator(".qchip").count() === 0 && (await optionsOf(page.getByLabel("Event type", { exact: true }))).length === 12);
+await choose(page.getByLabel("Event type", { exact: true }), "Rule changed");
 ok("B4: rule change logged with old and new value (95 → 90)", (await page.locator("[data-activity] tbody tr").first().innerText()).replace(/\s+/g, " ").includes("95 90"));
-await page.locator(".qchip", { hasText: /^Alert acknowledged/ }).click();
+await choose(page.getByLabel("Event type", { exact: true }), "Alert acknowledged");
 ok("B8: Alert acknowledged row", await page.locator("[data-activity] tbody tr").count() === 1);
-await page.locator(".qchip", { hasText: /^Subscription added/ }).click();
+await choose(page.getByLabel("Event type", { exact: true }), "Subscription added");
 ok("B4: Subscription added rows", await page.locator("[data-activity] tbody tr").count() === 2);
-await page.locator(".qchip", { hasText: /^Setting changed/ }).click();
+await choose(page.getByLabel("Event type", { exact: true }), "Setting changed");
 ok("B4: mapping a Dotcare code is logged", (await page.locator("[data-activity]").innerText()).includes("Dotcare code mapping"));
-await page.locator(".qchip", { hasText: /^Message sent/ }).click();
+await choose(page.getByLabel("Event type", { exact: true }), "Message sent");
 ok("B5: message history is in the Activity log (Message sent)", await page.locator("[data-activity] tbody tr").count() >= 50 && (await page.getByRole("button", { name: "Load more" }).count()) === 1);
 ok("No patient details in messages", !/P-\d{5}/.test(await page.locator("[data-activity]").innerText()));
+// Day: one calendar day (or all days) - no From / To dropdowns and no range
+const day = page.getByLabel("Day", { exact: true });
+ok("Activity log: one Day calendar (All days by default), no From / To and no range", await day.count() === 1 && await page.getByLabel("From", { exact: true }).count() === 0 && await page.getByLabel("To", { exact: true }).count() === 0 && await page.getByLabel("Dates", { exact: true }).count() === 0 && (await day.getAttribute("data-value")) === "" && (await day.innerText()).includes("All days"));
+await day.click();
+ok("The calendar opens; days after the last day of data cannot be picked", await page.locator(".dp-pop").count() === 1 && await page.locator(".dp-pop [data-iso=\"2026-12-18\"]").isDisabled());
+await page.locator(".dp-pop [data-iso=\"2026-12-16\"]").click();
+ok("One click picks the day and closes the calendar", await page.locator(".dp-pop").count() === 0 && (await day.getAttribute("data-value")) === "2026-12-16");
+const dayCells = await page.locator("[data-activity] tbody tr td:first-child").allInnerTexts();
+ok("The log shows only that day", dayCells.length > 0 && dayCells.every((t) => t.startsWith("16 Dec")), dayCells.length + " rows");
+await day.click(); await page.locator(".dp-pop").getByRole("button", { name: "Clear" }).click();
+ok("Clear goes back to All days", (await day.getAttribute("data-value")) === "" && (await day.innerText()).includes("All days") && await page.locator(".dp-pop").count() === 0);
 await page.getByPlaceholder("Record or person").fill("zzz-nothing");
 ok("A5: empty list shows an empty state", (await text()).includes("Nothing in the Activity log for this filter"));
 await shot("03-activity");
@@ -347,7 +457,7 @@ await bad("Activity log");
 /* ---------- Roles: the three Dataverse security roles (Test tools stands in for the signed-in user's roles) ---------- */
 const ADMIN = "Admin · Insurance Limit Control - Admin", USER = "User · Insurance Limit Control - User", VIEWER = "View only · Insurance Limit Control - View Only", NONE = "No access · none of the three roles";
 await tools(async () => {
-  const o = await page.getByLabel("Act as (security role)").locator("option").allInnerTexts();
+  const o = await optionsOf(page.getByLabel("Act as (security role)"));
   ok("Test tools offers exactly the three Dataverse roles and No access (Phase 1)", o.join("|") === [ADMIN, USER, VIEWER, NONE].join("|"), o.join(" | "));
 });
 const actionButtons = async () => page.locator("main button", { hasText: /^(Acknowledge|Create action|Update|Action|Alert)$/ }).count();
@@ -357,7 +467,7 @@ await actAs(USER);
 ok("User: no Settings group", await menu.getByRole("button", { name: /^Settings/ }).count() === 0);
 for (const s of ["settings", "rules", "subscriptions", "activity", "mapping"]) {
   await nav(s);
-  ok(`User cannot open ${s} by URL`, !(await heading()).startsWith("Settings") && !["Limit rules", "Alert subscriptions", "Activity log", "Dotcare mapping"].includes(await heading()), await heading());
+  ok(`User cannot open ${s} by URL`, !["System settings", "Limit rules", "Alert subscriptions", "Activity log", "Dotcare mapping"].includes(await heading()), await heading());
 }
 await alertsTab("Alerts");
 ok("User: can acknowledge alerts and create actions", await page.locator("[data-alerts] button", { hasText: "Acknowledge" }).count() > 0 && await page.locator("main button", { hasText: "Create action" }).count() > 0);
@@ -370,7 +480,7 @@ ok("User: no unmapped-codes link (Settings)", await page.locator("[data-unmapped
 await actAs(VIEWER);
 ok("View only: Monitor screens in the menu, no Settings group", await menu.getByRole("button", { name: /^Settings/ }).count() === 0 && (await menu.innerText()).includes("Drill-down"));
 await nav("settings");
-ok("View only cannot open Settings by URL", !(await heading()).startsWith("Settings"), await heading());
+ok("View only cannot open Settings by URL", (await heading()) !== "System settings", await heading());
 await nav("status");
 await page.waitForSelector(".say");
 ok("View only: Limit status without Create action", await actionButtons() === 0);
@@ -391,7 +501,7 @@ await nav("overview");
 ok("No access: a screen URL still shows No access", await page.locator("[data-no-access]").count() === 1 && await page.locator("[data-overview]").count() === 0);
 await page.locator("[data-no-access] button", { hasText: "Test tools" }).click();
 await dialog.waitFor();
-await page.getByLabel("Act as (security role)").selectOption({ label: ADMIN });
+await choose(page.getByLabel("Act as (security role)"), ADMIN);
 await page.keyboard.press("Escape");
 await page.waitForSelector("#app-nav");
 ok("Admin again: Settings group back", await menu.getByRole("button", { name: /^Settings/ }).count() === 1);
@@ -407,7 +517,7 @@ ok("Management: no doctor rows", await page.locator(".seg button", { hasText: "D
 await nav("alerts");
 ok("Management: alerts view only", await page.locator("[data-alerts] button", { hasText: /Acknowledge|Create action/ }).count() === 0);
 await tools(() => page.getByLabel("Show later-phase screens").uncheck());
-ok("Turning later phases off returns a later-phase role to Admin", (await page.locator('select[aria-label="Act as (security role)"]').count()) === 0 && await menu.getByRole("button", { name: /^Settings/ }).count() === 1);
+ok("Turning later phases off returns a later-phase role to Admin", (await page.locator('[aria-label="Act as (security role)"]').count()) === 0 && await menu.getByRole("button", { name: /^Settings/ }).count() === 1);
 
 /* ---------- Teaching data sets (confirmed calculation rules) ---------- */
 await dataSet("t2");
@@ -464,12 +574,12 @@ ok("Later-phase screens hidden again", !(await menu.innerText()).includes("Later
 
 /* ---------- Test tools: Run to close and Reset ---------- */
 await tools(async () => { await dialog.getByRole("button", { name: "Run to close" }).click(); await dialog.getByRole("button", { name: "Run to 31 Dec" }).click(); });
-ok("Test tools: Run to close moves to 31 Dec", (await page.locator('select[aria-label="As of"]').inputValue()) === "31");
+ok("Test tools: Run to close moves to 31 Dec", (await asOfDay()) === "31");
 await tools(() => dialog.getByRole("button", { name: "Reset demo" }).click());
 await page.waitForSelector("[data-overview]");
 await menu.getByRole("button", { name: /^Settings/ }).click().catch(() => {});
 await link("Activity log").click();
-await page.locator(".qchip", { hasText: /^Rule changed/ }).click();
+await choose(page.getByLabel("Event type", { exact: true }), "Rule changed");
 ok("Reset clears session changes", (await text()).includes("Nothing in the Activity log for this filter"));
 
 /* ---------- SQL snapshots (Charge Per Unique Patient, test copy outside the Power Apps host) ---------- */
@@ -479,7 +589,7 @@ await nav("overview");
 await page.waitForSelector("[data-source-note]", { timeout: 30000 });
 t = await page.locator("[data-source-note]").innerText();
 ok("Snapshots: filter bar names the source and DataDate", t.includes("SQL snapshot (test copy)") && t.includes("DataDate"), t.replace(/\s+/g, " "));
-ok("Snapshots: business unit is All hospitals", (await page.locator(".ctx").innerText()).includes("All hospitals"));
+ok("Snapshots: business unit is All hospitals", (await optionsOf(page.getByLabel("Business unit"))).includes("All hospitals"));
 await bad("SQL snapshots · Overview");
 ok("Snapshots: INP and ICU cells say No data source yet (not Not enough data)", await page.locator("[data-overview] [data-no-source]").count() > 0 && (await page.locator("[data-overview] [data-no-source]").first().innerText()).includes("No data source yet"));
 await page.locator(".ctx .seg button", { hasText: "ICU" }).click();
@@ -498,18 +608,21 @@ ok("Snapshots: Limit status shows charges by specialty", (await text()).includes
 await bad("SQL snapshots · Limit status");
 await nav("drill");
 await page.waitForSelector('[data-source="snapshot"] tbody tr', { timeout: 30000 });
-const asofNow = await page.locator('select[aria-label="As of"]').inputValue();
+const asofNow = await asOfDay();
 ok("Snapshots: drill-down reads the details of the as-of DataDate", (await page.locator("[data-snapshot-date]").getAttribute("data-snapshot-date")).endsWith("-" + asofNow.padStart(2, "0")));
 ok("Snapshots: drill-down has Outpatient and ER cards", await page.locator('[data-vt="E"]').count() === 1 && await page.locator('[data-vt="R"]').count() === 1);
 ok("Snapshots: drill-down has rows", (await page.locator('[data-source="snapshot"] tbody tr').count()) > 0);
 await bad("SQL snapshots · Drill-down");
-await page.locator('select[aria-label="As of"]').selectOption("7");
+ok("As of is a calendar, not a list of days", await asOfBox().getAttribute("aria-haspopup") === "dialog" && await page.locator("select").count() === 0);
+await pickAsOf(7);
 await page.waitForTimeout(500);
 ok("Snapshots: a day without a snapshot is named", (await page.locator("[data-source-note]").innerText()).includes("No snapshot on"));
-ok("Snapshots: As-of list marks the day without a snapshot", (await page.locator('select[aria-label="As of"] option[value="7"]').innerText()).includes("(no snapshot)"));
+await asOfBox().click();
+ok("Snapshots: the As of calendar marks the day without a snapshot", (await page.locator('.dp-pop [data-iso="2026-12-07"]').getAttribute("title")).includes("No snapshot") && (await page.locator(".dp-pop .dp-legend").innerText()).includes("no snapshot"));
+await page.keyboard.press("Escape");
 await page.waitForSelector('[data-snapshot-date$="-06"]', { timeout: 30000 });
 ok("Snapshots: drill-down falls back to the snapshot before", (await page.locator("[data-snapshot-date]").innerText()).includes("latest snapshot on or before"));
-await page.locator('select[aria-label="As of"]').selectOption(asofNow);
+await pickAsOf(asofNow);
 await link(/^System settings/).click();
 await page.locator('.hub-card[data-section="feed"]').click();
 await page.waitForSelector("[data-snapshot-feed]", { timeout: 30000 });

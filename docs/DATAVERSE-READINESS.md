@@ -54,7 +54,7 @@ Checked on the real rows (18 Dec 2026, read only): 2 summary rows (Bupa · OPD &
 | Business Unit (`businessunit`) | Data source added; typed service generated (`src/generated/services/BusinessunitsService.ts`). Repository implemented: `DataverseReferenceRepository.listBusinessUnits()` (businessunitid, name, isdisabled). Switch `businessUnits: "dataverse"` when running in the Code App host. | `src/data/dataverse/referenceDataverse.ts` |
 | Departments (`cr603_chklst_departments`) | **Not used.** The 17 Dec data model removed the Department table: each source department code maps straight to a limit group (`departmentMappings`: name, code, limit group, active). The shared table stays in the environment (other apps use it); only its place in the ILC solution is in question. | — |
 
-The Business Unit table has no Dotcare code column. BU, department and care-unit Dotcare codes are held in the Insurance Limit Control mapping (`buMappings`, `departmentMappings`, `careUnits`), keyed by the Dataverse record id. When switching BUs to Dataverse, the mapping rows must reference real `businessunitid` values (the mock uses `bu-ahj`, `bu-2`).
+Limit rule and Alert subscription have a lookup `ilc_BusinessUnit` to the Business Unit table (optional; empty means all business units; relationships `ilc_businessunit_ilc_limitrule` and `ilc_businessunit_ilc_alertsubscription`, delete restricted). The app reads the business unit list from the table whenever the setup is live and writes the lookup with `ilc_BusinessUnit@odata.bind`. The Business Unit table has no Dotcare code column, and the SQL source has no business unit, so a rule for one unit matches no row until the source carries a business unit and a Dotcare BU code is mapped to the unit (where that mapping lives is still open). Department and care-unit Dotcare codes are held in `departmentMappings` and `careUnits`.
 
 ## Methods per table (setup and operations connected 18 Dec)
 
@@ -70,7 +70,7 @@ Connected: Account, Limit rule, Department group, Action type, System settings, 
 
 - **Daily result and Alert are written by a Power Automate flow.** The app reads them, and writes only the acknowledgement. The Admin-only "Refresh now" writes today's results for use until the flow exists (it updates the row for the same rule and date, and creates an Alert only when none exists for that Daily result, event and subscription).
 - **Choices** are written through named maps built from the generated models; no choice number is written in the code. Lookups use `@odata.bind` (`ilc_LimitRuleID@odata.bind` and so on). The multi-select Levels column is written as a comma-separated string.
-- **Unusable rows** (a rule without limit group or business unit code, for example) are skipped and listed on the Limit rules screen.
+- **Unusable rows** (a rule without a limit group or valid-from date, for example) are skipped and listed on the Limit rules screen.
 
 The table below is the original list for the mock; the status above is current.
 

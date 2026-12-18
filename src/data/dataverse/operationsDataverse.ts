@@ -159,7 +159,7 @@ export class DataverseOperationsRepository implements OperationsRepository {
     return rows[0].systemuserid;
   }
 
-  async upsertAction(a: Action): Promise<void> {
+  async upsertAction(a: Action): Promise<string | void> {
     const setup = await this.setup.current();
     const type = setup.actionTypes.find((t) => t.name === a.type);
     const ruleGuid = this.setup.ruleIds.guid(a.ruleId);
@@ -167,20 +167,27 @@ export class DataverseOperationsRepository implements OperationsRepository {
     if (!ruleGuid) throw new Error("This action has no limit rule in force on its date, so it cannot be saved.");
     const alertGuid = a.alertId ? this.alertIds.guid(a.alertId) : undefined;
     const assigned = a.assigned.trim() ? await this.userByName(a.assigned.trim()) : null;
+    // The action's name column is Dataverse's own autonumber (AC-001, AC-002…): the app never sends it, so it is never overwritten.
     const fields = asBase<Ilc_actionsBase>({
-      ilc_actionname: trunc(`${a.type}`, 850), "ilc_LimitRuleID@odata.bind": bind("ilc_limitrules", ruleGuid), "ilc_ActionTypeID@odata.bind": bind("ilc_actiontypes", type.id),
+      "ilc_LimitRuleID@odata.bind": bind("ilc_limitrules", ruleGuid), "ilc_ActionTypeID@odata.bind": bind("ilc_actiontypes", type.id),
       "ilc_AlertID@odata.bind": alertGuid ? bind("ilc_alerts", alertGuid) : null, "ilc_AssignedTo@odata.bind": assigned ? bind("systemusers", assigned) : null,
       ilc_specialtyid: a.scope.spec ?? null, ilc_doctorid: a.scope.doc ?? null, ilc_diagnosiscode: a.scope.dx ?? null,
       ilc_direction: ACTION_DIRECTION.code(a.direction === "" ? "Either" : a.direction), ilc_ownerteam: ACTION_OWNER.code(a.owner), ilc_duedate: a.due,
       ilc_status: ACTION_STATUS.code(a.status), ilc_outcome: a.note ? trunc(a.note, 4000) : null, ilc_averagebefore: a.before,
     });
     const guid = this.actionIds.guid(a.id);
-    if (guid) { must("Action", await Ilc_actionsService.update(guid, fields)); return; }
+    if (guid) { must("Action", await Ilc_actionsService.update(guid, fields)); return undefined; }
     // A new row: lookups that are empty are simply not sent.
     const create = { ...fields } as Record<string, unknown>;
     ["ilc_AlertID@odata.bind", "ilc_AssignedTo@odata.bind", "ilc_specialtyid", "ilc_doctorid", "ilc_diagnosiscode", "ilc_outcome", "ilc_averagebefore"].forEach((k) => { if (create[k] == null) delete create[k]; });
     const made = must("Action", await Ilc_actionsService.create(create as unknown as Ilc_actionsBase));
-    this.actionIds.adopt(made.ilc_actionid, a.id);
+    // The number is given by Dataverse when the row is created: take it from the answer, or read it back.
+    let name = text(made.ilc_actionname);
+    if (!name) {
+      const back = await Ilc_actionsService.get(made.ilc_actionid, { select: ["ilc_actionname"] });
+      if (back.success) name = text(back.data?.ilc_actionname);
+    }
+    return this.actionIds.show(made.ilc_actionid, name);
   }
 
   async appendActivity(entries: ActivityEntry[]): Promise<void> {

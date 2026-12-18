@@ -22,7 +22,8 @@ export function Overview() {
   const c = useData();
   const is = (k: "accountId" | "buId" | "group", v: string) => c.ov[k] === "All" || c.ov[k] === v;
   const accts = c.data.setup.accounts.filter((a) => a.active && is("accountId", a.id));
-  const bus = c.data.bus.filter((b) => b.active && (c.role.buId ? b.id === c.role.buId : is("buId", b.id)));
+  // "All": the units the data has. One unit chosen in the filter bar: that unit, even when the source has no figures for it (a note above says so).
+  const bus = (c.ov.buId === "All" ? c.data.bus : c.buChoices).filter((b) => b.active && (c.role.buId ? b.id === c.role.buId : is("buId", b.id)));
   const groups = LIMIT_GROUPS.filter((g) => is("group", g));
   const cells: Cell[] = useMemo(() => {
     const out: Cell[] = [];
@@ -44,7 +45,7 @@ export function Overview() {
 
   return (
     <>
-      <PageHead title="Overview" sub={`Used % of each limit, month to date as of ${fmtDay(c.asof)}. Select a cell to see why.`}>
+      <PageHead title="Overview">
         {c.perms.screens.includes("alerts") && <Button icon="bell" onClick={() => { c.setAlertTab("alerts"); c.go("alerts"); }}>Alerts · {c.openAlerts} open</Button>}
       </PageHead>
       <div className="kpis">

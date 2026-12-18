@@ -107,6 +107,13 @@
           "required": true,
           "x-ms-keyType": "primary"
         },
+        "ilc_businessunit": {
+          "type": "string",
+          "title": "Business unit",
+          "x-ms-dataverse-attribute": "ilc_businessunit",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "ilc_BusinessUnit"
+        },
         "ilc_businessunitcode": {
           "type": "string",
           "title": "Business unit code",
@@ -114,6 +121,15 @@
           "x-ms-dataverse-type": "StringType",
           "x-ms-schema-name": "ilc_BusinessUnitCode",
           "maxLength": 50
+        },
+        "ilc_businessunitname": {
+          "type": "string",
+          "title": "ilc_businessunitname",
+          "x-ms-dataverse-attribute": "ilc_businessunitname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_BusinessUnitName",
+          "x-ms-read-only": true,
+          "maxLength": 160
         },
         "ilc_diagnosiscode": {
           "type": "string",

@@ -19,6 +19,10 @@ export function shortDay(day: number): string {
   const a = iso(day).split("-");
   return `${+a[2]} ${MON[+a[1] - 1]}`;
 }
+/** Today (the user's local date) as a day number of the monitored month: 1 is the 1st; above DIM is a later month (iso() rolls over). */
+export function todayDay(now: Date = new Date()): number {
+  return Math.round((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(MONTH.year, MONTH.monthIndex, 1)) / 864e5) + 1;
+}
 export function isoToDay(s: string): number {
   const a = s.split("-");
   return Math.round((Date.UTC(+a[0], +a[1] - 1, +a[2]) - Date.UTC(MONTH.year, MONTH.monthIndex, 1)) / 864e5) + 1;

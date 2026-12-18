@@ -51,7 +51,8 @@ export type SetupSingleton = "defaults" | "general";
  */
 export interface SetupRepository {
   load(): Promise<Setup>;
-  upsert<K extends SetupCollection>(collection: K, record: Setup[K][number]): Promise<void>;
+  /** Saves a record. For a new rule or subscription in Dataverse, returns the number Dataverse gave it (LR-02, AS-1002), so the app can log that number. */
+  upsert<K extends SetupCollection>(collection: K, record: Setup[K][number]): Promise<string | void>;
   remove(collection: SetupCollection, id: string): Promise<void>;
   saveSingleton<K extends SetupSingleton>(name: K, value: Setup[K]): Promise<void>;
   appendDuplicateAttempt(entry: DuplicateCodeAttempt): Promise<void>;
@@ -94,7 +95,8 @@ export interface OperationsRepository {
    */
   refreshNow?(daily: DailyResult[], alerts: RefreshAlert[]): Promise<RefreshOutcome>;
   acknowledge(alertId: string, ack: Acknowledgement): Promise<void>;
-  upsertAction(action: Action): Promise<void>;
+  /** Saves an action. For a new one in Dataverse, returns the number Dataverse gave it (AC-001), so the app shows and logs that number. */
+  upsertAction(action: Action): Promise<string | void>;
   /** Activity log rows written by people (Setup changes, acknowledgements, actions). Read only once written. */
   appendActivity(entries: ActivityEntry[]): Promise<void>;
   saveReschedule(item: RescheduleItem): Promise<void>;

@@ -34,6 +34,7 @@ export type Ilc_alertsubscriptionsstatuscode = keyof typeof Ilc_alertsubscriptio
 export interface Ilc_alertsubscriptionsBase {
   "ilc_Account@odata.bind"?: string;
   ilc_alertsubscriptionid: string;
+  "ilc_BusinessUnit@odata.bind"?: string;
   ilc_businessunitcode?: string;
   ilc_diagnosiscode?: string;
   ilc_doctorid?: string;
@@ -60,6 +61,7 @@ export interface Ilc_alertsubscriptions extends Ilc_alertsubscriptionsBase {
   createdonbehalfbyyominame: string;
   ilc_accountname?: string;
   ilc_accountyominame?: string;
+  ilc_businessunitname?: string;
   ilc_limitgroupname?: string;
   ilc_sendwhenname?: string;
   ilc_typename?: string;
@@ -78,6 +80,8 @@ export interface Ilc_alertsubscriptions extends Ilc_alertsubscriptionsBase {
   _createdonbehalfby_value?: string;
   ilc_account?: object;
   _ilc_account_value?: string;
+  ilc_businessunit?: object;
+  _ilc_businessunit_value?: string;
   modifiedby?: object;
   _modifiedby_value?: string;
   modifiedonbehalfby?: object;

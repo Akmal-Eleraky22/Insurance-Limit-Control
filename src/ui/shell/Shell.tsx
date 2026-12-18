@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ENFORCE_DATAVERSE_ROLES } from "../../config/security";
 import { APP } from "../../config/environment";
-import { fmtDay, shortDay } from "../../domain/calendar";
+import { fmtDay, iso, isoToDay, shortDay } from "../../domain/calendar";
 import { GROUP_LABEL, LIMIT_GROUPS } from "../../domain/constants";
-import type { ScreenId } from "../../domain/permissions";
+import { SCREENS, type ScreenId } from "../../domain/permissions";
 import type { LimitGroup } from "../../domain/types";
 import type { NavigationItem } from "../../navigation";
 import { useData } from "../../state/AppStore";
 import { Icon } from "../icons";
-import { Button, Field, Modal, Segmented, Select } from "../components/primitives";
+import { Button, Crumbs, Field, HeadContext, Modal, Segmented, Select, type HeadInfo } from "../components/primitives";
+import { DateInput } from "../components/pickers";
 
 /**
  * Application shell in the Talent Acquisition layout: glass top bar with the section-menu button
@@ -18,8 +19,11 @@ import { Button, Field, Modal, Segmented, Select } from "../components/primitive
 export function Shell({ children }: { children: ReactNode }) {
   const c = useData();
   const [navOpen, setNavOpen] = useState(true);
+  // The page's title and parent page, handed over by its PageHead; until then the screen's own name.
+  const [head, setHead] = useState<HeadInfo>(null);
   const initials = c.userName.replace(/\(.*\)/, "").split(/[ ·]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
   return (
+    <HeadContext.Provider value={setHead}>
     <div className="stage">
       <header className="topbar">
         <div className="topbar-title">
@@ -28,7 +32,10 @@ export function Shell({ children }: { children: ReactNode }) {
             onClick={() => setNavOpen(!navOpen)}>
             <Icon name="menu" size={20} strokeWidth={1.5} />
           </button>
-          <h1 title={`${APP.displayName} · ${APP.version}`}>Insurance Limit Control</h1>
+          <div className="topbar-heading">
+            <Crumbs title={head?.title ?? SCREENS[c.screen].title} eyebrow={head?.eyebrow} lead={<li className="app"><span title={`${APP.displayName} · ${APP.version}`}>Insurance Limit Control</span></li>} />
+            <h1>{head?.title ?? SCREENS[c.screen].title}</h1>
+          </div>
         </div>
         <div className="top-right">
           {c.perms.screens.includes("alerts") && (
@@ -48,6 +55,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </main>
       </div>
     </div>
+    </HeadContext.Provider>
   );
 }
 
@@ -106,7 +114,7 @@ function SideNav() {
             </li>
           );
         })}
-        {c.testTools && <li className="sidenav-foot"><button type="button" className="sidenav-item" onClick={() => setTools(true)}><Icon name="flow" size={20} strokeWidth={1.5} /><span>Test tools</span><b className="sidenav-badge count">Mock</b></button></li>}
+        {c.testTools && <li className="sidenav-foot"><button type="button" className="sidenav-item" onClick={() => setTools(true)}><Icon name="flow" size={20} strokeWidth={1.5} /><span>Test tools</span><b className="sidenav-badge count">{c.live ? "Live" : "Mock"}</b></button></li>}
       </ul>
     </nav></>
   );
@@ -124,13 +132,15 @@ function ContextBar() {
     if (wide) c.setOv({ ...c.ov, [k]: v });
     if (v !== "All") { const n = { ...c.sel, [k]: v }; c.select(n.accountId, n.buId, n.group as LimitGroup); }
   };
+  const shownBu = c.role.buId || (wide ? c.ov.buId : c.sel.buId);
   return (
+    <>
     <div className="ctx">
       {s !== "alerts" || c.perms.insurance ? (
         <Select label="Account" value={wide ? c.ov.accountId : c.sel.accountId} onChange={(v) => pick("accountId", v)} options={(wide ? [["All", "All accounts"] as [string, string]] : []).concat(accts.map((a) => [a.id, a.name] as [string, string]))} />
       ) : null}
-      <Select label="Business unit" value={c.role.buId || (wide ? c.ov.buId : c.sel.buId)} disabled={!!c.role.buId} onChange={(v) => pick("buId", v)} options={(wide ? [["All", "All business units"] as [string, string]] : []).concat(c.data.bus.filter((b) => b.active).map((b) => [b.id, b.name] as [string, string]))} />
-      <Field label="Department">
+      <Select label="Business unit" value={c.role.buId || (wide ? c.ov.buId : c.sel.buId)} disabled={!!c.role.buId} onChange={(v) => pick("buId", v)} options={(wide ? [["All", "All business units"] as [string, string]] : []).concat(c.buChoices.map((b) => [b.id, b.name] as [string, string]))} />
+      <Field label="Department" float="fixed">
         <Segmented label="Department" value={wide ? c.ov.group : c.sel.group} onChange={(v) => pick("group", v)} options={((wide ? [["All", "All"]] : []) as [LimitGroup | "All", string][]).concat(LIMIT_GROUPS.map((g) => [g, GROUP_LABEL[g]] as [LimitGroup | "All", string]))} />
       </Field>
       <AsOf />
@@ -138,21 +148,26 @@ function ContextBar() {
         ? <div className="refresh" data-source-note>SQL snapshot{c.snapKind === "test" ? " (test copy)" : ""}<b>{c.snap?.snapshotDays.includes(c.asof) ? `DataDate ${fmtDay(c.asof)}` : `No snapshot on ${fmtDay(c.asof)}`}</b></div>
         : <div className="refresh">Last data refresh<b>{fmtDay(c.asof)}, 23:00</b></div>}
     </div>
+    {c.noUnitData(shownBu) && <div className="banner" data-no-unit-data style={{ marginBottom: 12 }}><Icon name="info" size={17} /><span><b>The SQL source has no business unit.</b> There are no figures for {c.names.bu(shownBu)} yet. Choose All hospitals to see them.</span></div>}
+    </>
   );
 }
 function AsOf() {
   const c = useData();
   const bf = c.data.feed.backfill;
+  // Days the data needs a word about get a dot in the calendar (the tooltip says why).
+  const note = (d: string) => {
+    const n = isoToDay(d), why = [bf && n <= bf[1] ? "Backfill" : "", c.snap && !c.snap.snapshotDays.includes(n) ? "No snapshot" : ""].filter(Boolean);
+    return why.length ? why.join(" · ") : undefined;
+  };
+  const legend = [bf ? "backfilled" : "", c.snap ? "no snapshot" : ""].filter(Boolean).join(" or ");
   return (
-    <Field label="As of">
-      <div className="stepper">
+    <div className="stepper">
         <Button aria-label="Previous day" icon="chevronLeft" disabled={c.asof <= 1} onClick={() => c.moveTo(c.asof - 1)} />
-        <select className="select" aria-label="As of" value={c.asof} onChange={(e) => c.moveTo(+e.target.value)} style={{ minWidth: 170 }}>
-          {Array.from({ length: c.maxDay }, (_, i) => <option key={i} value={i + 1}>Day {i + 1} · {shortDay(i + 1)}{bf && i + 1 <= bf[1] ? " (backfill)" : ""}{c.snap && !c.snap.snapshotDays.includes(i + 1) ? " (no snapshot)" : ""}</option>)}
-        </select>
+        <DateInput label="As of" value={iso(c.asof)} onChange={(d) => c.moveTo(isoToDay(d))} min={iso(1)} max={iso(c.maxDay)} today={iso(c.today)} dayNote={note}
+          noteLegend={legend ? `Dotted days: ${legend}.` : undefined} />
         <Button aria-label="Next day" icon="chevronRight" disabled={c.asof >= c.maxDay} onClick={() => c.moveTo(c.asof + 1)} />
-      </div>
-    </Field>
+    </div>
   );
 }
 

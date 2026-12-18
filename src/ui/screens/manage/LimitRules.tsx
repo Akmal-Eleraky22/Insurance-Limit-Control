@@ -26,13 +26,13 @@ export function LimitRules() {
   const rules = s.rules.filter((r) => (acct === "All" || r.accountId === acct) && (grp === "All" || r.group === grp) && (expired || !isExpired(r)));
   return (
     <>
-      <PageHead title="Settings · Limit rules" sub="Admin only" />
+      <PageHead title="Limit rules" sub="Admin only" />
       <Card title="Limit rules" icon="gauge" sub="One rule per account, business unit (or all) and limit group. Changes go to the Activity log."
         actions={<Button kind="primary" icon="plus" onClick={() => setForm(<RuleForm onClose={close} />)}>Add rule</Button>}>
         <div className="toolbar">
           <Select label="Account" value={acct} onChange={setAcct} options={[["All", "All accounts"] as [string, string]].concat(s.accounts.map((a) => [a.id, a.name] as [string, string]))} />
-          <Field label="Limit group"><Segmented label="Limit group" value={grp} onChange={setGrp} options={([["All", "All"]] as [LimitGroup | "All", string][]).concat(LIMIT_GROUPS.map((g) => [g, GROUP_LABEL[g]] as [LimitGroup, string]))} /></Field>
-          <Field label="Show expired"><label className="check" style={{ height: 40 }}><input type="checkbox" role="switch" aria-label="Show expired" checked={expired} onChange={(e) => setExpired(e.target.checked)} />{expired ? "On" : "Off"}</label></Field>
+          <Field label="Limit group" float="fixed"><Segmented label="Limit group" value={grp} onChange={setGrp} options={([["All", "All"]] as [LimitGroup | "All", string][]).concat(LIMIT_GROUPS.map((g) => [g, GROUP_LABEL[g]] as [LimitGroup, string]))} /></Field>
+          <Field label="Show expired" float="fixed"><label className="check box"><input type="checkbox" role="switch" aria-label="Show expired" checked={expired} onChange={(e) => setExpired(e.target.checked)} />{expired ? "On" : "Off"}</label></Field>
           <span className="note grow" role="status">{rules.length} rules</span>
         </div>
         {!!s.notes?.length && <div className="warnbox" role="status" data-setup-notes><b>Left out of the app until fixed in Dataverse:</b><ul style={{ margin: "4px 0 0 18px" }}>{s.notes.map((n) => <li key={n}>{n}</li>)}</ul></div>}

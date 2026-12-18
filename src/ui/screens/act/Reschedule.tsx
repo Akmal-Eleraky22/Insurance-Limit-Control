@@ -4,7 +4,7 @@ import { RANK } from "../../../domain/constants";
 import { buildResolver } from "../../../domain/engine/mapping";
 import type { Appointment, RescheduleItem } from "../../../domain/types";
 import { useData } from "../../../state/AppStore";
-import { Button, Empty, Paged } from "../../components/primitives";
+import { Button, Empty, Paged, Select } from "../../components/primitives";
 
 /** Feature 33: appointments in the rest of the month for this rule. Coordinators mark clinical flexibility. */
 export function RescheduleList() {
@@ -35,19 +35,20 @@ export function RescheduleList() {
 
 function Row({ a, r }: { a: Appointment & { counted: boolean }; r?: RescheduleItem }) {
   const c = useData();
-  const [flex, setFlex] = useState<string>(r ? r.flexible : ""), [reason, setReason] = useState(r ? r.reason : ""), [err, setErr] = useState("");
+  const [flex, setFlex] = useState<string>(r ? r.flexible : ""), [reason, setReason] = useState(r ? r.reason : ""), [tried, setTried] = useState(false);
   const dirty = flex !== (r ? r.flexible : "") || reason !== (r ? r.reason : "");
+  // Shown under the box, in red, once Save was pressed and until the box is filled in.
+  const flexErr = tried && !flex ? "Please choose Yes or No." : "", reasonErr = tried && !reason.trim() ? "Please enter the clinical reason." : "";
   const save = () => {
-    if (!flex) return setErr("Choose Yes or No.");
-    if (!reason.trim()) return setErr("Enter the clinical reason before saving.");
-    setErr("");
+    setTried(true);
+    if (!flex || !reason.trim()) return;
     c.saveFlex({ id: a.id, patientId: a.patientId, specialty: a.specialty, day: a.day }, flex as "Yes" | "No", reason.trim(), c.key);
   };
   return (
     <tr data-appt={a.id}>
       <td className="code">{a.id}</td><td>{a.patientId}</td><td>{a.specialty}</td><td className="nw">{shortDay(a.day)}</td><td>{a.counted ? "Yes, adds charge only" : "No"}</td>
-      <td>{c.perms.flex ? <select className="select" style={{ height: 34 }} aria-label={"Clinically flexible, " + a.id} value={flex} onChange={(e) => setFlex(e.target.value)}><option value="">Not reviewed</option><option>Yes</option><option>No</option></select> : r ? r.flexible : "Not reviewed"}</td>
-      <td>{c.perms.flex ? <input className="input" style={{ height: 34 }} aria-label={"Reason, " + a.id} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Clinical reason" /> : r ? r.reason : "—"}{err && <div className="t-red" role="alert" style={{ fontSize: 12.5 }}>{err}</div>}</td>
+      <td>{c.perms.flex ? <><Select style={{ height: 34 }} ariaLabel={"Clinically flexible, " + a.id} value={flex} onChange={setFlex} error={flexErr || undefined} options={[["", "Not reviewed"] as [string, string], "Yes", "No"]} />{flexErr && <div className="hint err" role="alert">{flexErr}</div>}</> : r ? r.flexible : "Not reviewed"}</td>
+      <td>{c.perms.flex ? <input className={"input" + (reasonErr ? " err" : "")} aria-invalid={reasonErr ? true : undefined} style={{ height: 34 }} aria-label={"Reason, " + a.id} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Clinical reason" /> : r ? r.reason : "—"}{reasonErr && <div className="hint err" role="alert">{reasonErr}</div>}</td>
       <td>{r ? r.by : "—"}</td><td className="nw">{r && r.task ? `${r.task.id} · ${r.task.status}` : "—"}</td>
       {c.perms.flex && <td className="n"><Button size="xs" kind="primary" disabled={!dirty} onClick={save}>Save</Button></td>}
     </tr>

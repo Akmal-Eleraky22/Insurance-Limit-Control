@@ -80,6 +80,8 @@ export class IdMap {
     this.byGuid.set(guid, shown);
     return shown;
   }
+  /** The id shown for a row that was read, if any. */
+  known(guid: string): string | undefined { return this.byGuid.get(guid); }
   guid(id: string | null | undefined): string | undefined {
     if (!id) return undefined;
     return this.byShown.get(id) ?? (isGuid(id) ? id : undefined);

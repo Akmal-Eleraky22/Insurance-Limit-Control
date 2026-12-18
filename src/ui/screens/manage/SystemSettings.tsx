@@ -43,7 +43,7 @@ function SettingsHome() {
   if (c.laterPhases) rows.push(["Later-phase settings (test)", `Patient reference SAR ${g.patientReference} · planning conversion ${g.planning.conversionPct}%`, () => setForm(<PlanningForm onClose={close} />)]);
   return (
     <>
-      <PageHead title="Settings · System settings" sub="Admin only" />
+      <PageHead title="System settings" sub="Admin only" />
       <Card title="System settings" icon="settings">
         <div className="tw"><table className="dt" data-settings><tbody>
           {rows.map(([label, value, edit]) => <tr key={label}><td style={{ width: "38%" }}><b>{label}</b></td><td>{value}</td><td className="n">{edit ? <Button size="xs" icon="edit" aria-label={`Edit ${label}`} onClick={edit}>Edit</Button> : <span className="note">Read only</span>}</td></tr>)}
@@ -84,7 +84,7 @@ function UnmappedCodes({ onForm, close }: { onForm: (f: ReactNode) => void; clos
     : [];
   const save = async (u: UnmappedCode) => {
     const k = u.codeType + "|" + u.code, v = pick[k];
-    if (!v) return setErr({ ...err, [k]: "Choose what this code maps to." });
+    if (!v) return setErr({ ...err, [k]: "Please choose what this code maps to." });
     const check = validateDotcareCode(u.code, u.codeType, registry, null);
     if (check.errors.length) {
       if (check.duplicateOf) await c.recordDuplicate({ code: u.code, attemptedFor: `${u.codeType} mapping`, existingOwner: `${check.duplicateOf.target} (${check.duplicateOf.type})` });
@@ -111,7 +111,7 @@ function UnmappedCodes({ onForm, close }: { onForm: (f: ReactNode) => void; clos
                 <td className="code">{u.code}<span className="sub">First seen {shortDay(u.firstDay)}</span></td>
                 <td>{u.codeType}</td>
                 <td className="n">{int(u.visits)}</td>
-                <td>{u.codeType === "Account" ? <span className="note">A new insurance account</span> : <Select ariaLabel={`Map ${u.code} to`} value={pick[k] || ""} onChange={(v) => setPick({ ...pick, [k]: v })} options={[["", "Choose…"] as [string, string]].concat(opts)} />}
+                <td>{u.codeType === "Account" ? <span className="note">A new insurance account</span> : <Select ariaLabel={`Map ${u.code} to`} value={pick[k] || ""} onChange={(v) => { setPick({ ...pick, [k]: v }); setErr({ ...err, [k]: "" }); }} error={err[k] || undefined} options={[["", "Choose…"] as [string, string]].concat(opts)} />}
                   {err[k] && <span className="sub t-red" role="alert">{err[k]}</span>}</td>
                 <td className="n">{u.codeType === "Account" ? <Button size="xs" kind="primary" icon="plus" onClick={() => onForm(<AccountForm preCode={u.code} onClose={close} />)}>Add account</Button> : <Button size="xs" kind="primary" aria-label={`Save mapping for ${u.code}`} onClick={() => save(u)}>Save</Button>}</td>
               </tr>

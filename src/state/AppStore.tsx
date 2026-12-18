@@ -7,7 +7,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { availableScenarios, createRepositories, defaultScenario, SCENARIOS, type Repositories, type ScenarioDef } from "../data";
 import type { SetupCollection, SetupSingleton } from "../data/repositories";
-import { DIM, fmtISO, iso, isoToDay } from "../domain/calendar";
+import { DIM, fmtISO, iso, isoToDay, todayDay } from "../domain/calendar";
 import { GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, registerValueNames, TEAM_AUDIENCE, valName } from "../domain/constants";
 import { alertMessages, alertRaisedEntries, operationalAlerts, sortAlerts, subscriptionAlerts } from "../domain/engine/alerts";
 import { fieldValue, level, pathText } from "../domain/engine/drill";
@@ -43,6 +43,8 @@ interface Data {
   /** Which parts read and write the real Dataverse tables (Setup, and Operations: alerts, actions, Activity log). */
   live: { setup: boolean; operations: boolean };
   bus: BusinessUnit[];
+  /** Every business unit of the reference table: what a rule or subscription can be set for. The feed's pseudo unit is not one of them. */
+  units: BusinessUnit[];
   people: Person[];
   setup: Setup;
   /** Setup as loaded, so the mapping screen can show codes that were unmapped and later mapped. */
@@ -124,7 +126,7 @@ function useAppState() {
       needsDefault.current = true;
       setProspects({});
       setWhatIf({ rows: {}, extra: sc.portfolioExtras.map((x) => ({ ...x })) });
-      setData({ repos, live: repos.live || { setup: false, operations: false }, bus, people, setup, initialSetup: setup, feed, snap: snapSet ? { summary, kind: repos.snapshots.kind } : null, ops, plans });
+      setData({ repos, live: repos.live || { setup: false, operations: false }, bus, units: refBus, people, setup, initialSetup: setup, feed, snap: snapSet ? { summary, kind: repos.snapshots.kind } : null, ops, plans });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -155,9 +157,9 @@ function useAppState() {
   /* ---------- Names ---------- */
   const names = useMemo(() => {
     const a = new Map((data?.setup.accounts || []).map((x) => [x.id, x.name] as const));
-    const b = new Map((data?.bus || []).map((x) => [x.id, x.name] as const));
+    const b = new Map([...(data?.units || []), ...(data?.bus || [])].map((x) => [x.id, x.name] as const));
     return { account: (id: string) => a.get(id) || id, bu: (id: string) => b.get(id) || id };
-  }, [data?.setup.accounts, data?.bus]);
+  }, [data?.setup.accounts, data?.bus, data?.units]);
 
   /* ---------- Read model (rebuilt only when mappings change) ---------- */
   const mappingSig = data ? JSON.stringify([data.setup.accounts.map((a) => [a.id, a.dotcareCode, a.active]), data.setup.buMappings, data.setup.departmentMappings, data.setup.careUnits]) : "";
@@ -257,7 +259,7 @@ function useAppState() {
     registerValueNames(d.names);
     return d;
   }, [detailRows, mappingSig]);
-  const detailLines = useMemo(() => (details ? details.lines.filter((l) => l.accountId === sel.accountId && l.group === sel.group) : []), [details, sel.accountId, sel.group]);
+  const detailLines = useMemo(() => (details && !(snapMode && sel.buId !== "All" && sel.buId !== SOURCE_BU.id) ? details.lines.filter((l) => l.accountId === sel.accountId && l.group === sel.group) : []), [details, sel.accountId, sel.group, sel.buId, snapMode]);
 
   /** Daily unmapped check for a given Setup: visit codes on patient-level data, contractor and department values on snapshots. */
   const checkUnmapped = useCallback((setup: Setup): { hits: ReturnType<typeof unmappedCheck>["hits"]; codes: UnmappedCode[] } => {
@@ -288,6 +290,15 @@ function useAppState() {
     const list = data?.people || [], have = new Set(list.map((p) => p.id.toLowerCase()));
     return list.concat((data?.setup.recipientPeople || []).filter((p) => !have.has(p.id.toLowerCase())).map((p) => ({ ...p, inactive: true })));
   }, [data?.people, data?.setup.recipientPeople]);
+
+  /** The business units of the filter bar: the units the data has (SQL snapshots: "All hospitals") plus every unit of the Business Unit table. */
+  const buChoices = useMemo(() => {
+    if (!data) return [];
+    const have = new Set(data.bus.map((b) => b.id));
+    return data.bus.concat(data.units.filter((u) => !have.has(u.id))).filter((b) => b.active);
+  }, [data?.bus, data?.units]);
+  /** The SQL snapshots have no business unit, so a real unit chosen in the filter bar has no figures (yet). */
+  const noUnitData = (buId: string) => snapMode && buId !== "All" && buId !== SOURCE_BU.id;
 
   const scheduled = useMemo(() => {
     // Live: the summaries are sent by a flow that does not exist yet, so nothing is simulated here.
@@ -344,10 +355,13 @@ function useAppState() {
     history.pushState({ ilc: id }, "", screenHref(target));
     setEntry(id);
     const nextFields = target === screen && !opt.reset && !opt.fresh ? new Map(fields) : new Map<string, unknown>();
+    // A deeper view of the same screen (opening a drill-down row) starts a new history entry, which remounts the screen: keep the reader where they were.
+    const sameView = target === screen && !opt.reset && !opt.fresh && !opt.top, keepY = window.scrollY;
     setFields(nextFields);
     setBackLabel(label);
     setScreen(target);
-    if (target !== screen || opt.reset || opt.fresh || opt.top) window.scrollTo(0, 0);
+    if (sameView) requestAnimationFrame(() => window.scrollTo(0, keepY));
+    else window.scrollTo(0, 0);
     return nextFields;
   };
   /**
@@ -474,11 +488,12 @@ function useAppState() {
   const addAction = async (a: Omit<Action, "id" | "status" | "note" | "createdDay" | "before" | "history">) => {
     if (!data || !perms.createAction) return;
     await attempt("Create action", async () => {
-      const id = "AC-" + String(data.ops.actions.length + 1).padStart(3, "0");
+      const pending = "AC-" + String(data.ops.actions.length + 1).padStart(3, "0");
       // The action belongs to the limit rule in force on its date (Dataverse: Limit rule link).
       const ruleId = ruleOnDay(data.setup, a.accountId, a.buId, a.group, asof)?.id;
-      const action: Action = { ...a, id, ruleId, status: "Open", note: "", createdDay: asof, before: avgAt(a, asof), history: [{ status: "Open", by: userName, at: stamp() }] };
-      await data.repos.operations.upsertAction(action);
+      const action: Action = { ...a, id: pending, ruleId, status: "Open", note: "", createdDay: asof, before: avgAt(a, asof), history: [{ status: "Open", by: userName, at: stamp() }] };
+      // Dataverse numbers the action itself (AC-001, AC-002…): the number it gives is the one shown and logged.
+      const id = (await data.repos.operations.upsertAction(action)) || pending;
       const where = `${names.account(a.accountId)} · ${names.bu(a.buId)} · ${GROUP_LABEL[a.group]}`;
       await data.repos.operations.addNotification({
         id: "N-" + id, day: asof, time: "", kind: "task", channel: "Task", audience: TEAM_AUDIENCE[a.owner] || "Insurance team", buId: a.buId,
@@ -548,9 +563,14 @@ function useAppState() {
   const saveSetup = async (ops: SetupOp[], changes: LogChange[], msg = "Saved") => {
     if (!data || !perms.editSetup) return false;
     const done = await attempt("Save", async () => {
+      // A new rule or subscription gets its number from Dataverse (LR-02, AS-1002): the Activity log uses that number, not the one the form guessed.
+      const renamed = new Map<string, string>();
       try {
         for (const o of ops) {
-          if (o.kind === "upsert") await data.repos.setup.upsert(o.collection, o.record as never);
+          if (o.kind === "upsert") {
+            const shown = await data.repos.setup.upsert(o.collection, o.record as never), was = (o.record as { id?: string }).id;
+            if (shown && was && shown !== was) renamed.set(was, shown);
+          }
           else if (o.kind === "remove") await data.repos.setup.remove(o.collection, o.id);
           else await data.repos.setup.saveSingleton(o.name, o.value as never);
         }
@@ -559,7 +579,8 @@ function useAppState() {
         await reloadSetup(data).catch(() => undefined);
         throw e;
       }
-      await logActivity(data, changes);
+      const renumber = (record: string) => { for (const [was, now] of renamed) if (record === was || record.startsWith(was + " ")) return now + record.slice(was.length); return record; };
+      await logActivity(data, renamed.size ? changes.map((x) => ({ ...x, record: renumber(x.record) })) : changes);
       await reloadSetup(data);
       await reloadOps(data);
       say(msg);
@@ -678,12 +699,14 @@ function useAppState() {
     snap: snapModel?.info || null, snapKind: data?.snap?.kind || null,
     /** Snapshot details of the selected rule for the as-of day (`all`: every account and group). */
     detail: { date: detailRows?.date || null, wanted: detailDate, loading: detailState.loading, error: detailState.error, lines: detailLines, all: details?.lines || [], duplicates: details?.duplicates || 0 },
-    checkUnmapped, scopeOptions,
+    checkUnmapped, scopeOptions, buChoices, noUnitData,
     key, rule, x, m, indexOf, alerts, alertsInScope, isOpen, openAlerts, activity, summaries: scheduled.contents, tasks, unmapped, execs, prospects,
     toast, say, actionDraft, setActionDraft, subscriptionDraft, setSubscriptionDraft,
     ack, addAction, updateAction, saveFlex, taskDone, requestNextMonth, setNextMonthStatus, whatIf, setWhatIf, saveSetup, recordDuplicate, avgAt,
     /** True when Setup and Operations are the real Dataverse tables (SQL snapshots data set inside the Power Apps host). */
     live: !!data?.live.setup,
+    /** Today as a day of the monitored month. Live: the real date (the as-of day is the last snapshot, so it can be earlier). Mock: the as-of day. */
+    today: data?.live.operations ? Math.max(asof, todayDay()) : asof,
     refreshNow, refreshing,
     planOf, ensureProspects, savePlan, approvePlan, closeMonth, reopenMonth,
     title: data ? `${names.account(sel.accountId)} · ${names.bu(sel.buId)} · ${GROUP_LABEL[sel.group]} · December 2026 to ${iso(asof).slice(8)} Dec` : "",

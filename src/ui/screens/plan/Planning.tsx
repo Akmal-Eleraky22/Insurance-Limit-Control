@@ -17,7 +17,7 @@ function Assumptions() {
     <div className="toolbar">
       <NumberInput label="Contact → eligible %" value={p.ps.conversionPct} min={1} max={100} onChange={(v) => p.update({ conversionPct: Math.min(100, Math.max(1, Math.round(+v || 1))) })} />
       <NumberInput label="SAR per assignment" value={p.ps.unitCost} min={0} onChange={(v) => p.update({ unitCost: Math.max(0, +v || 0) })} />
-      <Field label="Prospect segment"><Button onClick={() => c.go("opportunities")}>{p.ps.segment < 0 ? "All segments" : PROSPECT_SEGMENTS[p.ps.segment]}</Button></Field>
+      <Field label="Prospect segment" float="fixed"><Button onClick={() => c.go("opportunities")}>{p.ps.segment < 0 ? "All segments" : PROSPECT_SEGMENTS[p.ps.segment]}</Button></Field>
       <details className="more grow" style={{ maxWidth: 520 }}><summary>How estimates work</summary><p className="note">{p.g.trials} seeded trials vary conversion by ±30% and capacity by ±20% per specialty. Success means covering the whole current forecast gap. This is a sensitivity test, not a calibrated probability. Net benefit caps planned room left at the gap and deducts available outreach assignments. Capacity assumes {p.g.capacitySharePct}% of baseline specialty volume (General settings), not rosters or rooms.</p></details>
     </div>
   );

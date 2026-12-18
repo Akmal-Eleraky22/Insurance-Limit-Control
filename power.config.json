@@ -38,10 +38,6 @@
           "logicalName": "team",
           "isHidden": false
         },
-        "limitrules": {
-          "entitySetName": "ilc_limitrules",
-          "logicalName": "ilc_limitrule"
-        },
         "actiontypes": {
           "entitySetName": "ilc_actiontypes",
           "logicalName": "ilc_actiontype"
@@ -66,10 +62,6 @@
           "entitySetName": "ilc_actions",
           "logicalName": "ilc_action"
         },
-        "alertsubscriptions": {
-          "entitySetName": "ilc_alertsubscriptions",
-          "logicalName": "ilc_alertsubscription"
-        },
         "departmentgroups": {
           "entitySetName": "ilc_departmentgroups",
           "logicalName": "ilc_departmentgroup"
@@ -81,6 +73,14 @@
         "subscriptionrecipients": {
           "entitySetName": "ilc_subscriptionrecipients",
           "logicalName": "ilc_subscriptionrecipient"
+        },
+        "limitrules": {
+          "entitySetName": "ilc_limitrules",
+          "logicalName": "ilc_limitrule"
+        },
+        "alertsubscriptions": {
+          "entitySetName": "ilc_alertsubscriptions",
+          "logicalName": "ilc_alertsubscription"
         }
       },
       "environmentVariableName": ""

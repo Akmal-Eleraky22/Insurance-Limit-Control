@@ -2,30 +2,45 @@ import { useState } from "react";
 import { fmtDay, iso } from "../../../domain/calendar";
 import { ACTION_STATUSES, CAMPAIGN_SEGMENTS, FIELD, GROUP_LABEL, valName } from "../../../domain/constants";
 import { pathText } from "../../../domain/engine/drill";
-import type { Action, ActionStatus, LimitGroup, Scope, ScopeField } from "../../../domain/types";
+import type { Action, ActionStatus, ActionType, LimitGroup, Scope, ScopeField } from "../../../domain/types";
 import { useData } from "../../../state/AppStore";
-import { Button, Errors, Field, Modal, Safety, Select, TextInput } from "../../components/primitives";
+import { Button, Field, Modal, Safety, Select, TextInput } from "../../components/primitives";
+import { DateInput } from "../../components/pickers";
+import { FormSummary, useFormErrors } from "../../components/validation";
+
+/** The active action types that allow every level in `scope` (an empty scope: all active types). */
+export function actionTypesFor(types: ActionType[], scope: Scope | undefined): ActionType[] {
+  const keys = Object.keys(scope || {}).filter((k) => (scope as Scope)[k as ScopeField] !== undefined) as ScopeField[];
+  return types.filter((t) => t.active && keys.every((k) => t.scope.includes(k)));
+}
+
+/** The people an action can be assigned to (enabled users, by name), "Nobody yet", and the current value if it is not in the list. */
+function assignees(people: { name: string; inactive?: boolean }[], current: string): [string, string][] {
+  const names = [...new Set(people.filter((p) => !p.inactive).map((p) => p.name))];
+  if (current && !names.includes(current)) names.unshift(current);
+  return [["", "Nobody yet"] as [string, string]].concat(names.map((n) => [n, n] as [string, string]));
+}
 
 export function ActionForm({ pre, onClose }: { pre: Partial<Action> & { level?: boolean }; onClose: () => void }) {
   const c = useData();
   const accountId = pre.accountId || c.sel.accountId, buId = pre.buId || c.sel.buId, group: LimitGroup = pre.group || c.sel.group;
   const keys = Object.keys(pre.scope || {}).filter((k) => (pre.scope as Scope)[k as ScopeField] !== undefined) as ScopeField[];
-  const types = c.data.setup.actionTypes.filter((t) => t.active && keys.every((k) => t.scope.includes(k)));
+  const types = actionTypesFor(c.data.setup.actionTypes, pre.scope);
   const guess = types.find((t) => (!keys.includes("doc") || t.owner === "OPD Coordinators") && (!pre.direction || t.direction === pre.direction || t.direction === "Both")) || types[0];
-  const [f, setF] = useState(() => ({ type: guess ? guess.id : "", scope: (pre.scope || {}) as Scope, direction: (guess && guess.direction !== "Both" ? guess.direction : pre.direction || "") as Action["direction"], segment: CAMPAIGN_SEGMENTS[0], assigned: "", due: guess ? iso(c.asof + guess.dueDays) : iso(c.asof) }));
-  const [errs, setErrs] = useState<string[]>([]);
+  const [f, setF] = useState(() => ({ type: guess ? guess.id : "", scope: (pre.scope || {}) as Scope, direction: (guess && guess.direction !== "Both" ? guess.direction : pre.direction || "") as Action["direction"], segment: CAMPAIGN_SEGMENTS[0], assigned: "", due: guess ? iso(c.today + guess.dueDays) : iso(c.today) }));
   const t = types.find((q) => q.id === f.type);
+  // What is wrong with each field (shown under it, in red, once the person has been through the field or pressed Save).
+  const v = useFormErrors({
+    direction: !f.direction && "Please choose a direction: Increase or Decrease.",
+    due: !f.due ? "Please pick a due date." : f.due < iso(c.today) && `The due date can't be in the past. Pick ${fmtDay(c.today)} or a later day.`,
+  });
   const setType = (id: string) => {
     const n = types.find((q) => q.id === id)!;
-    setF({ ...f, type: id, direction: n.direction === "Both" ? f.direction : n.direction, due: iso(c.asof + n.dueDays), scope: Object.fromEntries(Object.entries(f.scope).filter(([k]) => n.scope.includes(k as ScopeField))) });
+    setF({ ...f, type: id, direction: n.direction === "Both" ? f.direction : n.direction, due: iso(c.today + n.dueDays), scope: Object.fromEntries(Object.entries(f.scope).filter(([k]) => n.scope.includes(k as ScopeField))) });
   };
   const opts = (k: ScopeField) => c.scopeOptions(k, {}, { accountId, group });
   const save = () => {
-    const e: string[] = [];
-    if (!t) e.push("No action type in Setup allows this level.");
-    if (!f.direction) e.push("Choose a direction.");
-    if (!f.due || f.due < iso(c.asof)) e.push(`Due date must be on or after ${fmtDay(c.asof)}.`);
-    if (e.length) return setErrs(e);
+    if (!v.check() || !t) return;
     c.addAction({ alertId: pre.alertId || null, accountId, buId, group, type: t!.name, owner: t!.owner, scope: f.scope, direction: f.direction, segment: t!.segment ? f.segment : "", assigned: f.assigned.trim(), due: f.due });
     if (c.screen === "alerts") c.setAlertTab("actions");
     onClose();
@@ -33,15 +48,15 @@ export function ActionForm({ pre, onClose }: { pre: Partial<Action> & { level?: 
   return (
     <Modal title="Create action" icon="target" sub={<>{c.names.account(accountId)} · {c.names.bu(buId)} · {GROUP_LABEL[group]}{pre.level && <b> · {pathText(pre.scope, valName)}</b>}{pre.alertId && ` · from alert ${pre.alertId}`}</>} onClose={onClose} status="New action" foot={<Button kind="primary" onClick={save}>Create action</Button>}>
       <Safety />
-      <Errors list={errs} />
+      <FormSummary v={v} />
       <div className="fg">
-        <Select wide label="Action type" value={f.type} onChange={setType} options={types.map((q) => [q.id, q.name] as [string, string])} />
-        <Select label="Direction" value={f.direction} disabled={!!t && t.direction !== "Both"} onChange={(v) => setF({ ...f, direction: v as Action["direction"] })} options={[["", "Choose"], ["Increase", "Increase"], ["Decrease", "Decrease"]]} />
+        <Select wide label="Action type" value={f.type} onChange={setType} options={types.map((q) => [q.id, q.name] as [string, string])} error={!t ? "No action type in Setup allows this level. Ask the Insurance Admin to add one in Settings › Action types." : undefined} />
+        <Select label="Direction" value={f.direction} disabled={!!t && t.direction !== "Both"} onChange={(x) => setF({ ...f, direction: x as Action["direction"] })} {...v.f("direction")} options={[["", "Choose"], ["Increase", "Increase"], ["Decrease", "Decrease"]]} />
         {t && t.segment && <Select label="Patient segment" value={f.segment} onChange={(v) => setF({ ...f, segment: v })} options={CAMPAIGN_SEGMENTS} />}
         {t && !pre.level && t.scope.filter((k) => c.perms.cuts.includes(k) || k === "svc").map((k) => <Select key={k} label={`${FIELD[k]} (optional)`} value={f.scope[k] || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, [k]: v || undefined } })} options={[["", "Any"] as [string, string]].concat(opts(k).map((o) => [o, valName(o)] as [string, string]))} />)}
         <TextInput label="Owner team" value={t ? t.owner : ""} onChange={() => undefined} disabled />
-        <TextInput label="Assigned to (optional)" value={f.assigned} onChange={(v) => setF({ ...f, assigned: v })} hint={c.live ? "Full name of a Dataverse user, exactly as it appears there." : undefined} />
-        <TextInput label="Due date" type="date" value={f.due} onChange={(v) => setF({ ...f, due: v })} />
+        <Select label="Assigned to (optional)" value={f.assigned} onChange={(v) => setF({ ...f, assigned: v })} options={assignees(c.people, f.assigned)} />
+        <DateInput label="Due date" value={f.due} onChange={(x) => setF({ ...f, due: x })} min={iso(c.today)} today={iso(c.today)} {...v.f("due")} />
       </div>
       {f.direction === "Increase" && <p className="note">Campaigns go only to patients with a genuine care need.</p>}
     </Modal>
@@ -55,8 +70,8 @@ export function ActionUpdate({ a, onClose }: { a: Action; onClose: () => void })
     <Modal title={`Update ${a.id}`} sub={a.type} onClose={onClose} foot={<Button kind="primary" onClick={() => { c.updateAction(a.id, { status, note: note.trim(), assigned: who.trim() }); onClose(); }}>Save</Button>}>
       <Safety />
       <Field label="Status"><div className="qchips">{ACTION_STATUSES.map((s) => <button key={s} type="button" className="qchip" aria-pressed={s === status} onClick={() => setS(s)}>{s}</button>)}</div></Field>
-      {c.perms.createAction && <TextInput label="Assigned to" value={who} onChange={setW} hint={c.live ? "Full name of a Dataverse user, exactly as it appears there." : undefined} />}
-      <Field label="Outcome note"><textarea className="textarea" aria-label="Outcome note" rows={3} value={note} onChange={(e) => setN(e.target.value)} /></Field>
+      {c.perms.createAction && <Select label="Assigned to" value={who} onChange={setW} options={assignees(c.people, who)} />}
+      <Field label="Outcome note" float filled={note !== ""}><textarea className="textarea" aria-label="Outcome note" rows={3} value={note} onChange={(e) => setN(e.target.value)} /></Field>
       <div><b style={{ fontSize: 13.5 }}>Status history</b>{a.history.map((h, i) => <p className="note" key={i}>{h.at}: {h.status} ({h.by})</p>)}</div>
     </Modal>
   );

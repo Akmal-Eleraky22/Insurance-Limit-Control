@@ -5,6 +5,8 @@ import { hasLevel, isDoctorLevel } from "../../../domain/engine/alerts";
 import type { AlertSubscription, AlertType, Scope, ScopeField, SubscriptionType } from "../../../domain/types";
 import { useData, type LogChange } from "../../../state/AppStore";
 import { Button, Card, Empty, Errors, Field, Modal, PageHead, Select, TextInput } from "../../components/primitives";
+import { MultiSelect } from "../../components/pickers";
+import { FormSummary, useFormErrors } from "../../components/validation";
 
 const TEAMS_PREFIX = "https://teams.microsoft.com/";
 const LEVELS: ScopeField[] = ["spec", "doc", "dx", "svc"];
@@ -37,7 +39,7 @@ export function Subscriptions() {
   };
   return (
     <>
-      <PageHead title="Settings · Alert subscriptions" sub="Admin only" />
+      <PageHead title="Alert subscriptions" sub="Admin only" />
       <Card title="Alert subscriptions" icon="bell" sub="Who gets which alert or daily summary, where and when. Empty account, BU or group means all. Doctor-level subscriptions go only to the Insurance team or OPD Coordinators. Messages carry no patient details."
         actions={<Button kind="primary" icon="plus" onClick={() => setForm(<SubscriptionForm onClose={close} />)}>Add subscription</Button>}>
         {!s.subscriptions.length ? <Empty title="No subscriptions yet" icon="bell">Add one so alerts and summaries reach the right people.</Empty> : (
@@ -88,10 +90,9 @@ export function Subscriptions() {
 /** Add or edit a subscription (Settings). The drill-down Alert button opens the shorter RowAlertForm instead. */
 export function SubscriptionForm({ rec, onClose }: { rec?: AlertSubscription; onClose: () => void }) {
   const c = useData(), s = c.data.setup, scopeText = useScopeText();
-  const [find, setFind] = useState("");
   const blank: AlertSubscription = { id: nextSubscriptionId(s.subscriptions), type: "instant", accountId: "All", buId: "All", group: "All", scope: {}, sendWhen: "warning", people: [], teamsLink: "", time: "", active: true, fromDay: c.asof };
   const [f, setF] = useState<AlertSubscription>(rec || blank);
-  const [errs, setErrs] = useState<string[]>([]);
+  const [top, setTop] = useState<string[]>([]);
   // The people the form was opened with (none for a new subscription): a Dataverse save changes only what is different from this.
   const [opened] = useState<string[]>(() => (rec ? [...rec.people] : []));
   const instant = f.type === "instant", docLevel = instant && !!f.scope.doc;
@@ -103,19 +104,23 @@ export function SubscriptionForm({ rec, onClose }: { rec?: AlertSubscription; on
     people: x.people.map((id) => c.people.find((p) => p.id === id)?.name || id).join(", ") || "—", teamsLink: x.teamsLink || "—", time: x.time || "—", active: x.active ? "On" : "Off",
   });
   const LABELS = { type: "Type", scope: "Scope", sendWhen: "Send when", people: "People", teamsLink: "Teams chat or channel", time: "Send time", active: "Active" } as const;
-  const save = async () => {
-    const e: string[] = [];
-    if (instant && !f.sendWhen) e.push("Choose what to send under Send when.");
-    if (!f.people.length && !f.teamsLink.trim()) e.push("Choose at least one person, or add a Teams chat or channel link.");
-    if (f.teamsLink.trim() && !f.teamsLink.trim().startsWith(TEAMS_PREFIX)) e.push(`The Teams link must start with ${TEAMS_PREFIX}`);
-    if (!instant && !/^\d{2}:\d{2}$/.test(f.time)) e.push("Enter the send time.");
+  // What is wrong with each field (shown under it, in red, once the person has been through the field or pressed Save).
+  const link = f.teamsLink.trim(), noRecipient = !f.people.length && !link, timeOk = /^\d{2}:\d{2}$/.test(f.time);
+  const personName = (id: string) => c.people.find((p) => p.id === id)?.name || id;
+  const notAllowed = docLevel ? f.people.filter((id) => !DOCTOR_LEVEL_ROLES.includes(c.people.find((p) => p.id === id)?.role || "cc")) : [];
+  const v = useFormErrors({
+    sendWhen: instant && !f.sendWhen && "Please choose when this alert should be sent.",
+    people: noRecipient ? "Please choose at least one person, or add a Teams link below." : notAllowed.length > 0 && `Doctor-level alerts can only go to the Insurance team or OPD Coordinators. Please untick ${notAllowed.map(personName).join(", ")}.`,
+    teams: link && !link.startsWith(TEAMS_PREFIX) ? `That doesn't look like a Teams link. Please paste a Teams chat or channel link: it starts with ${TEAMS_PREFIX}` : noRecipient,
     // Dataverse has one "Daily summary" type: the send time says which one it is.
-    if (!instant && c.live && /^\d{2}:\d{2}$/.test(f.time) && summaryTypeAt(f.time) !== f.type) e.push(f.type === "startOfDay" ? "A start-of-day summary is sent before 12:00." : "An end-of-day summary is sent at 12:00 or later.");
-    if (docLevel && f.people.some((id) => !DOCTOR_LEVEL_ROLES.includes(c.people.find((p) => p.id === id)?.role || "cc"))) e.push("Doctor-level alerts can only go to the Insurance team or OPD Coordinators.");
+    time: !instant && (!timeOk ? "Please choose the time the summary is sent." : c.live && summaryTypeAt(f.time) !== f.type && (f.type === "startOfDay" ? "A start-of-day summary is sent before 12:00. Choose an earlier time, or switch the type to end-of-day." : "An end-of-day summary is sent at 12:00 or later. Choose a later time, or switch the type to start-of-day.")),
+  });
+  const save = async () => {
+    if (!v.check()) return setTop([]);
     const o = rec ? show(rec) : null, n = show(f);
     const changed = (Object.keys(LABELS) as (keyof typeof LABELS)[]).filter((k) => !o || o[k] !== n[k]);
-    if (rec && !changed.length) e.push("Nothing has changed.");
-    if (e.length) return setErrs(e);
+    if (rec && !changed.length) return setTop(["Nothing has changed yet. Change a field first, or close this window."]);
+    setTop([]);
     const rows: LogChange[] = rec
       ? changed.map((k) => ({ event: "Subscription changed" as const, recordType: "Alert subscription", record: f.id, field: LABELS[k], old: o![k], new: n[k] }))
       : [{ event: "Subscription added", recordType: "Alert subscription", record: f.id, field: "Subscription", old: "", new: `${n.type} · ${n.scope} · ${n.people}`, note: n.teamsLink !== "—" ? "With Teams link" : "" }];
@@ -123,16 +128,19 @@ export function SubscriptionForm({ rec, onClose }: { rec?: AlertSubscription; on
     if (await c.saveSetup([{ kind: "upsert", collection: "subscriptions", record }], rows, rec ? "Saved" : "Subscription added")) onClose();
   };
   const allowed = (role: string) => !docLevel || DOCTOR_LEVEL_ROLES.includes(role as never);
+  // The small tag after a name: the app role, the business unit, or why the person is greyed out. "No app role" is left out when it would only repeat on every row.
+  const tagOf = (p: (typeof c.people)[number]) => [p.inactive ? "Disabled user" : p.role !== "none" ? ROLE_LABEL[p.role] : docLevel ? "No app role" : "", p.buId ? c.names.bu(p.buId) : ""].filter(Boolean).join(" · ");
   // The picker offers enabled people only; a disabled recipient stays listed while it is chosen, so it can be removed.
-  const listed = c.people.filter((p) => !p.inactive || f.people.includes(p.id));
-  const shown = listed.filter((p) => f.people.includes(p.id) || !find.trim() || p.name.toLowerCase().includes(find.trim().toLowerCase()));
+  // People who hold an app role come first (they are who the alerts are meant for); everyone else follows, in the order they were read (by name).
+  const listed = c.people.filter((p) => !p.inactive || f.people.includes(p.id)).sort((a, b) => Number(a.role === "none") - Number(b.role === "none"));
   return (
     <Modal wide title={rec ? `Edit subscription ${rec.id}` : "Add subscription"} icon="bell" onClose={onClose} status="Changes go to the Activity log" foot={<Button kind="primary" onClick={save}>Save subscription</Button>}>
-      <Errors list={errs} />
+      <FormSummary v={v} />
+      <Errors list={top} />
       <div className="fg">
         <Field wide label="Type"><div className="checks" role="radiogroup" aria-label="Type">{(["instant", "startOfDay", "endOfDay"] as SubscriptionType[]).map((t) => <label key={t} className="check"><input type="radio" name="sub-type" checked={f.type === t} onChange={() => setType(t)} />{SUBSCRIPTION_TYPE_LABEL[t]}</label>)}</div></Field>
         <Select label="Account" value={f.accountId} onChange={(v) => setF({ ...f, accountId: v })} options={[["All", "All accounts"] as [string, string]].concat(s.accounts.map((a) => [a.id, a.name] as [string, string]))} />
-        <Select label="Business unit" value={f.buId} onChange={(v) => setF({ ...f, buId: v })} options={[["All", "All business units"] as [string, string]].concat(c.live ? [] : c.data.bus.map((b) => [b.id, b.name] as [string, string]))} hint={c.live ? "The SQL source has no business unit." : undefined} />
+        <Select label="Business unit" value={f.buId} onChange={(v) => setF({ ...f, buId: v })} options={[["All", "All business units"] as [string, string]].concat((c.live ? c.data.units : c.data.bus).map((b) => [b.id, b.name] as [string, string]))} hint={c.live && f.buId !== "All" ? "The SQL source has no business unit, so a subscription for one business unit gets no alerts yet." : undefined} />
         <Select label="Limit group" value={f.group} onChange={(v) => setF({ ...f, group: v as AlertSubscription["group"] })} options={[["All", "All groups"] as [string, string]].concat(LIMIT_GROUPS.map((g) => [g, GROUP_LABEL[g]] as [string, string]))} />
         {instant && <>
           <Select label="Specialty (optional)" value={f.scope.spec || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, spec: v || undefined, doc: undefined } })} options={[["", "Any specialty"] as [string, string]].concat(values("spec").map((v) => [v, v] as [string, string]))} />
@@ -140,17 +148,13 @@ export function SubscriptionForm({ rec, onClose }: { rec?: AlertSubscription; on
           {c.live ? null : c.source === "snapshot"
             ? <Select label="Service (optional)" value={f.scope.svc || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, svc: v || undefined } })} options={[["", "Any service"] as [string, string]].concat(values("svc", { spec: f.scope.spec, doc: f.scope.doc }).map((v) => [v, valName(v)] as [string, string]))} />
             : <Select label="Diagnosis (optional)" value={f.scope.dx || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, dx: v || undefined } })} options={[["", "Any diagnosis"] as [string, string]].concat(values("dx", { spec: f.scope.spec, doc: f.scope.doc }).map((v) => [v, valName(v)] as [string, string]))} />}
-          <Select wide label="Send when" value={f.sendWhen} onChange={(v) => setF({ ...f, sendWhen: v as AlertType })} options={ALERT_TYPES.map((t) => [t, ALERT_LABEL[t]] as [string, string])}
+          <Select wide label="Send when" value={f.sendWhen} onChange={(x) => setF({ ...f, sendWhen: x as AlertType })} {...v.f("sendWhen")} options={ALERT_TYPES.map((t) => [t, ALERT_LABEL[t]] as [string, string])}
             hint={hasLevel(f) && (f.sendWhen === "expectedWarning" || f.sendWhen === "expectedOverLimit") ? "Specialty, doctor and service alerts are raised for Warning and Over limit only: the forecast is not calculated per level." : "One alert type for each subscription. Add another subscription to get more types."} />
         </>}
-        <Field wide label={`People${docLevel ? " (Insurance team and OPD Coordinators only)" : ""}`}>
-          {listed.length > 10 && <TextInput label="Find a person" value={find} onChange={setFind} />}
-          <div className="people-pick" role="group" aria-label="People">{shown.map((p) => (
-            <label key={p.id} className={"check" + (allowed(p.role) ? "" : " t-muted")}><input type="checkbox" checked={f.people.includes(p.id)} onChange={(e) => setF({ ...f, people: e.target.checked ? [...f.people, p.id] : f.people.filter((id) => id !== p.id) })} />{p.name}<span className="note">{p.inactive ? "Disabled user" : p.role === "none" ? "No app role" : ROLE_LABEL[p.role]}{p.buId ? " · " + c.names.bu(p.buId) : ""}</span></label>
-          ))}{!shown.length && <span className="note">No one matches.</span>}</div>
-        </Field>
-        <TextInput wide label="Teams chat or channel link (optional)" value={f.teamsLink} placeholder={TEAMS_PREFIX + "…"} onChange={(v) => setF({ ...f, teamsLink: v })} />
-        {!instant && <TextInput type="time" label="Send time" value={f.time} onChange={(v) => setF({ ...f, time: v })} hint={c.live ? "Before 12:00 is a start-of-day summary; 12:00 or later is an end-of-day summary." : `Usual time ${DEFAULT_SEND_TIME[f.type as "startOfDay" | "endOfDay"]}`} />}
+        <MultiSelect wide label={`People${docLevel ? " (Insurance team and OPD Coordinators only)" : ""}`} noun="people" searchLabel="Find a person" value={f.people} onChange={(ids) => { v.touch("people"); setF({ ...f, people: ids }); }}
+          options={listed.map((p) => ({ value: p.id, label: p.name, note: tagOf(p), muted: !allowed(p.role) }))} {...v.f("people")} />
+        <TextInput wide label="Teams chat or channel link (optional)" value={f.teamsLink} placeholder={TEAMS_PREFIX + "…"} onChange={(x) => setF({ ...f, teamsLink: x })} {...v.f("teams", "people")} />
+        {!instant && <TextInput type="time" label="Send time" value={f.time} onChange={(x) => setF({ ...f, time: x })} {...v.f("time")} hint={c.live ? "Before 12:00 is a start-of-day summary; 12:00 or later is an end-of-day summary." : `Usual time ${DEFAULT_SEND_TIME[f.type as "startOfDay" | "endOfDay"]}`} />}
         <Select label="Active" value={f.active ? "On" : "Off"} onChange={(v) => setF({ ...f, active: v === "On" })} options={["On", "Off"]} />
       </div>
       {!instant && <p className="note">A summary is a scheduled message, not an alert: it is never counted, ranked or acknowledged.</p>}

@@ -112,13 +112,13 @@ export function PushBars({ rows, onPick }: { rows: { v: string; label: string; c
   return (
     <div className="bars" style={{ gap: 8 }}>
       {rows.map((r) => (
-        <div className="brow" key={r.v} style={{ gridTemplateColumns: "150px minmax(80px,1fr) 84px" }}>
+        <div className="brow" key={r.v} style={{ gridTemplateColumns: "minmax(0,150px) minmax(60px,1fr) 84px" }}>
           <div>{onPick ? <button className="link" onClick={() => onPick(r.v)}>{r.label}</button> : <b>{r.label}</b>}</div>
           <div className="track mid"><i style={{ [r.contribution < 0 ? "right" : "left"]: "50%", width: (Math.abs(r.contribution) / mx) * 50 + "%", background: r.contribution > 0 ? COLOR_OF.red : C.primary }} /></div>
           <div className="bv">{(Math.round(r.contribution) > 0 ? "+" : "") + int(r.contribution)}</div>
         </div>
       ))}
-      <div className="brow ax" style={{ gridTemplateColumns: "150px minmax(80px,1fr) 84px" }}><span /><div className="ends"><span>Pulls the average down</span><span>Pushes it up</span></div><span /></div>
+      <div className="brow ax" style={{ gridTemplateColumns: "minmax(0,150px) minmax(60px,1fr) 84px" }}><span /><div className="ends"><span>Pulls the average down</span><span>Pushes it up</span></div><span /></div>
     </div>
   );
 }
@@ -152,20 +152,36 @@ export function HBar({ v, max, color = C.primary }: { v: number; max: number; co
 /**
  * Part-to-whole as ranked horizontal bars (one hue, largest first): more than 6 parts are compared
  * more exactly on one baseline than as donut slices. Each row is labelled with amount and share.
+ * A long list shows its `top` rows and one line for all the others (so the shares still add up), with a link to show every row.
  */
-export function RankedShareBars({ rows, total, unit = "SAR", onPick }: { rows: { label: string; value: number; sub?: string }[]; total: number; unit?: string; onPick?: (label: string) => void }) {
-  const [h, setH] = useState<string | null>(null);
-  const max = Math.max(1, ...rows.map((r) => r.value));
+export function RankedShareBars({ rows, total, unit = "SAR", onPick, top = 8 }: { rows: { label: string; value: number; sub?: string }[]; total: number; unit?: string; onPick?: (label: string) => void; top?: number }) {
+  const [h, setH] = useState<string | null>(null), [all, setAll] = useState(false);
+  const ranked = rows.slice().sort((a, b) => b.value - a.value);
+  const shown = all ? ranked : ranked.slice(0, top), rest = ranked.slice(shown.length);
+  const restValue = rest.reduce((s, r) => s + Math.max(0, r.value), 0);
+  const max = Math.max(1, ...ranked.map((r) => r.value));
+  const share = (v: number) => (total > 0 ? ((v / total) * 100).toFixed(1) : "0.0") + "%";
+  const cols = "minmax(0,130px) minmax(40px,1fr) 118px";
   return (
-    <div className="bars" style={{ gap: 8 }} role="list" aria-label="Share by category">
-      {rows.map((r) => (
-        <div key={r.label} role="listitem" className="brow" style={{ gridTemplateColumns: "150px minmax(80px,1fr) 150px", background: h === r.label ? "#f1f7f5" : undefined, borderRadius: 6 }}
-          onMouseEnter={() => setH(r.label)} onMouseLeave={() => setH(null)} title={`${r.label}: ${unit} ${int(r.value)} · ${total > 0 ? ((r.value / total) * 100).toFixed(1) : "0.0"}% of the total${r.sub ? " · " + r.sub : ""}`}>
-          <div>{onPick ? <button className="link" onClick={() => onPick(r.label)}>{r.label}</button> : <b>{r.label}</b>}{r.sub && <small>{r.sub}</small>}</div>
-          <div className="track"><i style={{ width: (Math.max(0, r.value) / max) * 100 + "%", background: C.primary, borderRadius: "0 4px 4px 0" }} /></div>
-          <div className="bv">{compact(r.value)} <span className="t-muted" style={{ fontWeight: 500 }}>· {total > 0 ? ((r.value / total) * 100).toFixed(1) : "0.0"}%</span></div>
-        </div>
-      ))}
-    </div>
+    <>
+      <div className="bars" style={{ gap: 8 }} role="list" aria-label="Share by category">
+        {shown.map((r) => (
+          <div key={r.label} role="listitem" className="brow" style={{ gridTemplateColumns: cols, background: h === r.label ? "#f1f7f5" : undefined, borderRadius: 6 }}
+            onMouseEnter={() => setH(r.label)} onMouseLeave={() => setH(null)} title={`${r.label}: ${unit} ${int(r.value)} · ${share(r.value)} of the total${r.sub ? " · " + r.sub : ""}`}>
+            <div>{onPick ? <button className="link" onClick={() => onPick(r.label)}>{r.label}</button> : <b>{r.label}</b>}{r.sub && <small>{r.sub}</small>}</div>
+            <div className="track"><i style={{ width: (Math.max(0, r.value) / max) * 100 + "%", background: C.primary, borderRadius: "0 4px 4px 0" }} /></div>
+            <div className="bv">{compact(r.value)} <span className="t-muted" style={{ fontWeight: 500 }}>· {share(r.value)}</span></div>
+          </div>
+        ))}
+        {rest.length > 0 && (
+          <div role="listitem" className="brow" style={{ gridTemplateColumns: cols }} title={`${rest.length} more: ${unit} ${int(restValue)} · ${share(restValue)} of the total`}>
+            <div><b className="t-muted">{rest.length} more</b><small>all the others</small></div>
+            <div className="track" aria-hidden="true" />
+            <div className="bv">{compact(restValue)} <span className="t-muted" style={{ fontWeight: 500 }}>· {share(restValue)}</span></div>
+          </div>
+        )}
+      </div>
+      {ranked.length > top && <div style={{ marginTop: 10 }}><button type="button" className="link" aria-expanded={all} onClick={() => setAll(!all)}>{all ? `Show the top ${top}` : `Show all ${ranked.length}`}</button></div>}
+    </>
   );
 }

@@ -10,7 +10,8 @@ import { GROUP_LABEL, valName } from "../../../domain/constants";
 import { filterLines, type DrillFilter } from "../../../domain/engine/drill";
 import { avg, int, sar } from "../../../domain/format";
 import { useData, useViewState } from "../../../state/AppStore";
-import { Button, Card, Chip, Empty, Field, Kpi, Modal, PageHead, QuickChips, Safety, SearchBox, Select } from "../../components/primitives";
+import { Button, Card, Chip, Empty, Kpi, Modal, PageHead, QuickChips, Safety, SearchBox, Select } from "../../components/primitives";
+import { isNum, numberError } from "../../components/validation";
 import { NoRule } from "./common";
 
 interface Pt { id: string; spec: string; doc: string; visits: number; nights: number; first: number; last: number; charge: number; perNight: number | null }
@@ -67,7 +68,7 @@ export function Patients() {
             <Select label="Specialty" value={spec} onChange={(v) => reset(() => { setSpec(v); setDoc("all"); })} options={[["all", "All specialties"] as [string, string]].concat(specs.map((s) => [s, s] as [string, string]))} />
             {c.perms.cuts.includes("doc") && <Select label="Doctor" value={doc} onChange={(v) => reset(() => setDoc(v))} options={[["all", "All doctors"] as [string, string]].concat(docs.map((d) => [d, d] as [string, string]))} />}
             <Select label="Sort" value={sort} onChange={(v) => setSort(v as "charge" | "id")} options={[["charge", "Highest charge first"], ["id", "Patient ID"]]} />
-            <Field label="Search"><SearchBox value={q} onChange={(v) => reset(() => setQ(v))} placeholder="Patient ID, e.g. P-00001" /></Field>
+            <SearchBox value={q} onChange={(v) => reset(() => setQ(v))} placeholder="Patient ID, e.g. P-00001" />
           </div>
           <div style={{ marginBottom: 10 }}><QuickChips value={view} onChange={(v) => reset(() => setView(v))} items={[["all", "All", pts.length], ["flag", nights ? "Above limit per night" : "Above reference", pts.filter(flagged).length], ["req", "January requested", pts.filter((p) => reqs[p.id]).length]]} /></div>
           {!vis.length ? <Empty title="No patients match" icon="search" /> : (
@@ -95,23 +96,25 @@ export function Patients() {
 
 function ReferenceKpi() {
   const c = useData(), ref = c.data.setup.general.patientReference;
-  const [v, setV] = useState<number | "">(ref);
+  const [v, setV] = useState<number | "">(ref), [msg, setMsg] = useState("");
   if (c.sel.group !== "OPD_ER") return <Kpi label="Limit per patient-night" value={sar(c.rule?.limit)} icon="target" sub="Contract limit of this rule" />;
   const save = () => {
-    if (!(typeof v === "number" && v >= 1)) return c.say("The patient reference must be 1 or more.");
+    const bad = numberError(v, { what: "the patient reference in SAR", lo: 1 });
+    if (bad || !isNum(v)) return setMsg(bad || "Please enter the patient reference in SAR.");
+    setMsg("");
     if (v === ref) return;
     c.saveSetup([{ kind: "singleton", name: "general", value: { ...c.data.setup.general, patientReference: v } }], [{ event: "Setting changed", recordType: "System settings", record: "Patient reference", field: "Patient reference (SAR)", old: String(ref), new: String(v) }], "Saved");
   };
   return (
     <article className="kpi tone-info"><span className="kic">SAR</span><div className="kb"><small>Patient reference (SAR / month)</small>
-      {c.perms.editSetup ? <div style={{ display: "flex", gap: 6, alignItems: "center" }}><input className="input num" style={{ height: 32 }} type="number" min={1} aria-label="Patient reference" value={v} onChange={(e) => setV(e.target.value === "" ? "" : +e.target.value)} /><Button size="xs" onClick={save}>Save</Button></div> : <div className="kv">{int(ref)}</div>}
+      {c.perms.editSetup ? <><div style={{ display: "flex", gap: 6, alignItems: "center" }}><input className={"input num" + (msg ? " err" : "")} aria-invalid={msg ? true : undefined} style={{ height: 32 }} type="number" min={1} aria-label="Patient reference" value={v} onChange={(e) => { setMsg(""); setV(e.target.value === "" ? "" : +e.target.value); }} /><Button size="xs" onClick={save}>Save</Button></div>{msg && <span className="hint err" role="alert" style={{ display: "block", marginTop: 4 }}>{msg}</span>}</> : <div className="kv">{int(ref)}</div>}
       <span className="ks">Separate from the contract limit · equality is not flagged</span></div></article>
   );
 }
 
 function PatientDetail({ p, flagged, onClose }: { p: Pt; flagged: boolean; onClose: () => void }) {
   const c = useData(), nights = c.sel.group !== "OPD_ER", ref = c.data.setup.general.patientReference;
-  const [confirm, setConfirm] = useState(false), [flex, setFlex] = useState(false), [agree, setAgree] = useState(false);
+  const [confirm, setConfirm] = useState(false), [flex, setFlex] = useState(false), [agree, setAgree] = useState(false), [tried, setTried] = useState(false);
   const lines = useMemo(() => filterLines(c.x, {}, c.asof).filter((l) => l.patientId === p.id), [c.x, c.asof, p.id]);
   const visits = useMemo(() => {
     const m = new Map<string, { day: number; type: string; unit: string; doc: string; svc: [string, number][] }>();
@@ -137,7 +140,7 @@ function PatientDetail({ p, flagged, onClose }: { p: Pt; flagged: boolean; onClo
           : flagged ? `⚑ Above the patient reference by ${sar(p.charge - ref)}. Review scheduling with the patient.` : "Within the patient reference."} Financial flags never block care.
       </div>
       <div style={{ marginTop: 12, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-        {req ? <><Chip tone="info">January request {req.id} · {req.status}</Chip><span className="note">by {req.by}, {shortDay(req.day)}</span></> : !nights && <Button kind="primary" icon="calendar" disabled={!!block} title={block || undefined} onClick={() => { setFlex(false); setAgree(false); setConfirm(true); }}>Request January alternative</Button>}
+        {req ? <><Chip tone="info">January request {req.id} · {req.status}</Chip><span className="note">by {req.by}, {shortDay(req.day)}</span></> : !nights && <Button kind="primary" icon="calendar" disabled={!!block} title={block || undefined} onClick={() => { setFlex(false); setAgree(false); setTried(false); setConfirm(true); }}>Request January alternative</Button>}
         {block && !req && <span className="note">{block}</span>}
       </div>
       <h3 style={{ margin: "16px 0 8px", fontSize: 14 }}>Visits and services</h3>
@@ -146,10 +149,10 @@ function PatientDetail({ p, flagged, onClose }: { p: Pt; flagged: boolean; onClo
         <tfoot><tr><td colSpan={4}>Total</td><td className="n">{int(p.charge)}</td></tr></tfoot></table></div>
       {confirm && (
         <Modal title={`Request a January date for ${p.id}`} icon="calendar" onClose={() => setConfirm(false)}
-          foot={<Button kind="primary" disabled={!flex || !agree} onClick={() => { c.requestNextMonth(p.id, c.key, p.charge, ref); setConfirm(false); }}>Record request</Button>}>
+          foot={<Button kind="primary" onClick={() => { setTried(true); if (!flex || !agree) return; c.requestNextMonth(p.id, c.key, p.charge, ref); setConfirm(false); }}>Record request</Button>}>
           <Safety text="Only a clinically flexible visit can move. Urgent and time-sensitive care keeps its medically indicated date." />
-          <label className="check"><input type="checkbox" checked={flex} onChange={(e) => setFlex(e.target.checked)} />The next visit is clinically flexible (confirmed by the treating clinician)</label>
-          <label className="check"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />The patient agreed to a January date</label>
+          <div className={"field" + (tried && !flex ? " bad" : "")}><label className="check"><input type="checkbox" aria-invalid={tried && !flex ? true : undefined} checked={flex} onChange={(e) => setFlex(e.target.checked)} />The next visit is clinically flexible (confirmed by the treating clinician)</label>{tried && !flex && <span className="hint err" role="alert">Please tick this once the treating clinician has confirmed that the visit can move.</span>}</div>
+          <div className={"field" + (tried && !agree ? " bad" : "")}><label className="check"><input type="checkbox" aria-invalid={tried && !agree ? true : undefined} checked={agree} onChange={(e) => setAgree(e.target.checked)} />The patient agreed to a January date</label>{tried && !agree && <span className="hint err" role="alert">Please tick this once the patient has agreed to a January date.</span>}</div>
           <p className="note">The request goes to the Contact Center as a task without patient details in the message. No appointment is created automatically.</p>
         </Modal>
       )}

@@ -3,7 +3,8 @@
  * and system settings. Read and written through the generated services.
  *
  *   account              Dotcare account code (ilc_dotcareaccountcode). Only accounts that have a code are loaded.
- *   ilc_limitrule        one rule per account, business unit CODE ("ALL" = any business unit) and limit group
+ *   ilc_limitrule        one rule per account, business unit (lookup to the business unit table; empty = all business units)
+ *                        and limit group. The old text column ilc_businessunitcode is no longer written.
  *   ilc_departmentgroup  source department code -> limit group (the primary column is the code)
  *   ilc_actiontype       owner team, levels (multi-select), direction, default due days
  *   ilc_alertsubscription  Type Alert or Daily summary; Send when is ONE alert type; a Daily summary is start-of-day
@@ -44,7 +45,11 @@ import { IdMap, asBase, bind, dateOnly, friendly, isGuid, must, num, readAll, te
 import { NotConnectedError } from "./notConnected";
 
 /** The BU code that means "any business unit" on a Limit rule. */
+/** The old text code of "all business units" in ilc_businessunitcode. It is only read (such a rule counts as all business units). */
 export const ALL_BUSINESS_UNITS_CODE = "ALL";
+
+/** A new row: lookups that are empty are simply not sent (an update sends null to clear one). */
+const withoutEmptyLookups = <T extends object>(fields: T): T => Object.fromEntries(Object.entries(fields).filter(([k, v]) => !(k.endsWith("@odata.bind") && v == null))) as T;
 
 /** The names of the System settings rows the app uses (the ilc_name unique key). */
 export const SETTING = {
@@ -90,11 +95,11 @@ export class DataverseSetupRepository implements SetupRepository {
   private async read(): Promise<Setup> {
     const [accountRows, ruleRows, deptRows, typeRows, settingRows, subRows, recipientRows] = await Promise.all([
       readAll("Accounts", (o) => AccountsService.getAll(o), { select: ["accountid", "name", "ilc_dotcareaccountcode", "statecode"], filter: "ilc_dotcareaccountcode ne null", orderBy: ["name"] }),
-      readAll("Limit rules", (o) => Ilc_limitrulesService.getAll(o), { select: ["ilc_limitruleid", "ilc_limitrulename", "_ilc_account_value", "ilc_businessunitcode", "ilc_limitgroup", "ilc_limitamount", "ilc_amberatpercent", "ilc_redatpercent", "ilc_minimumsample", "ilc_rushdaythresholdpercent", "ilc_effectivefrom", "ilc_effectiveto", "statecode"] }),
+      readAll("Limit rules", (o) => Ilc_limitrulesService.getAll(o), { select: ["ilc_limitruleid", "ilc_limitrulename", "_ilc_account_value", "_ilc_businessunit_value", "ilc_businessunitcode", "ilc_limitgroup", "ilc_limitamount", "ilc_amberatpercent", "ilc_redatpercent", "ilc_minimumsample", "ilc_rushdaythresholdpercent", "ilc_effectivefrom", "ilc_effectiveto", "statecode"] }),
       readAll("Department groups", (o) => Ilc_departmentgroupsService.getAll(o), { select: ["ilc_departmentgroupid", "ilc_dotcaredepartmentcode", "ilc_limitgroup", "statecode"] }),
       readAll("Action types", (o) => Ilc_actiontypesService.getAll(o), { select: ["ilc_actiontypeid", "ilc_name", "ilc_ownerteam", "ilc_levels", "ilc_direction", "ilc_defaultduedays", "ilc_active", "statecode"] }),
       readAll("System settings", (o) => Ilc_generalsettingsService.getAll(o), { select: ["ilc_generalsettingid", "ilc_name", "ilc_value", "statecode"] }),
-      readAll("Alert subscriptions", (o) => Ilc_alertsubscriptionsService.getAll(o), { select: ["ilc_alertsubscriptionid", "ilc_subscriptionid", "ilc_type", "_ilc_account_value", "ilc_businessunitcode", "ilc_limitgroup", "ilc_specialtyid", "ilc_doctorid", "ilc_diagnosiscode", "ilc_sendwhen", "ilc_teamschatorchannellink", "ilc_sendtime", "createdon", "statecode"] }),
+      readAll("Alert subscriptions", (o) => Ilc_alertsubscriptionsService.getAll(o), { select: ["ilc_alertsubscriptionid", "ilc_subscriptionid", "ilc_type", "_ilc_account_value", "_ilc_businessunit_value", "ilc_limitgroup", "ilc_specialtyid", "ilc_doctorid", "ilc_diagnosiscode", "ilc_sendwhen", "ilc_teamschatorchannellink", "ilc_sendtime", "createdon", "statecode"] }),
       // A failed read stops the load on purpose: subscriptions shown without people could be saved with nobody and delete every recipient row.
       readAll("Subscription recipients", (o) => Ilc_subscriptionrecipientsService.getAll(o), { select: ["ilc_subscriptionrecipientid", "_ilc_alertsubscription_value", "_ilc_recipient_value"] }),
     ]);
@@ -112,11 +117,11 @@ export class DataverseSetupRepository implements SetupRepository {
     const rules: LimitRule[] = [];
     ruleRows.forEach((r) => {
       const id = this.ruleIds.show(r.ilc_limitruleid, r.ilc_limitrulename);
-      const group = RULE_GROUP.value(r.ilc_limitgroup), code = text(r.ilc_businessunitcode).trim(), from = dateOnly(r.ilc_effectivefrom), accountId = r._ilc_account_value || "";
-      const missing = [!group && "Limit group", !code && "Business unit code", !from && "Valid from", !(num(r.ilc_limitamount) > 0) && "Limit", !accountId && "Account", accountId && !accountIds.has(accountId) && "an account with a Dotcare code"].filter(Boolean);
+      const group = RULE_GROUP.value(r.ilc_limitgroup), buId = r._ilc_businessunit_value || "All", legacyCode = text(r.ilc_businessunitcode).trim(), from = dateOnly(r.ilc_effectivefrom), accountId = r._ilc_account_value || "";
+      const missing = [!group && "Limit group", !r._ilc_businessunit_value && !!legacyCode && legacyCode.toUpperCase() !== ALL_BUSINESS_UNITS_CODE && `a business unit (the old code ${legacyCode} is no longer used)`, !from && "Valid from", !(num(r.ilc_limitamount) > 0) && "Limit", !accountId && "Account", accountId && !accountIds.has(accountId) && "an account with a Dotcare code"].filter(Boolean);
       if (missing.length || !group || !from) { notes.push(`Limit rule ${id} is not shown: ${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} missing.`); return; }
       rules.push({
-        id, accountId, buId: code.toUpperCase() === ALL_BUSINESS_UNITS_CODE ? "All" : code, group, limit: num(r.ilc_limitamount),
+        id, accountId, buId, group, limit: num(r.ilc_limitamount),
         amber: num(r.ilc_amberatpercent), red: num(r.ilc_redatpercent), min: num(r.ilc_minimumsample), rush: num(r.ilc_rushdaythresholdpercent),
         from, to: dateOnly(r.ilc_effectiveto) || "", status: r.statecode === RULE_STATE.active.statecode ? "Active" : "Inactive",
       });
@@ -155,7 +160,7 @@ export class DataverseSetupRepository implements SetupRepository {
       return {
         id: this.subscriptionIds.show(r.ilc_alertsubscriptionid, r.ilc_subscriptionid),
         type: alert ? "instant" : summaryTypeAt(time),
-        accountId: r._ilc_account_value || "All", buId: text(r.ilc_businessunitcode).trim() || "All", group: SUBSCRIPTION_GROUP.value(r.ilc_limitgroup) ?? "All",
+        accountId: r._ilc_account_value || "All", buId: r._ilc_businessunit_value || "All", group: SUBSCRIPTION_GROUP.value(r.ilc_limitgroup) ?? "All",
         scope, sendWhen: alert ? SEND_WHEN.value(r.ilc_sendwhen) ?? "" : "",
         people: recipientsOf.get(r.ilc_alertsubscriptionid) || [], teamsLink: text(r.ilc_teamschatorchannellink), time: alert ? "" : time,
         active: r.statecode === SUBSCRIPTION_STATE.active.statecode, fromDay: created ? Math.max(1, isoToDay(created)) : 1,
@@ -170,21 +175,31 @@ export class DataverseSetupRepository implements SetupRepository {
 
   /* ---------------- writes ---------------- */
 
-  private buCode(setup: Setup | null, buId: string): string | null {
+  /** The business unit lookup of a rule or subscription: a business unit record, or empty (null) for all business units. */
+  private buBind(buId: string): string | null {
     if (buId === "All") return null;
-    const m = setup?.buMappings.find((b) => b.businessUnitId === buId && b.active);
-    if (!m) throw new Error(`Business unit ${buId} has no Dotcare BU code in Setup, so it cannot be saved yet. Use all business units.`);
-    return m.dotcareCode;
+    if (!isGuid(buId)) throw new Error("Choose a business unit from Dataverse, or All business units.");
+    return bind("businessunits", buId);
   }
 
-  async upsert<K extends SetupCollection>(collection: K, record: Setup[K][number]): Promise<void> {
-    const setup = this.last;
+  /**
+   * After a save: forget the cached setup. A rule or subscription that was just created is read back, so the number Dataverse gave it
+   * (LR-02, AS-1002: the primary column is an autonumber) is the one the app shows and writes to the Activity log.
+   */
+  private async created(ids: IdMap, guid: string | undefined): Promise<string | void> {
+    this.cache = null;
+    if (!guid) return;
+    await this.current();
+    return ids.known(guid);
+  }
+
+  async upsert<K extends SetupCollection>(collection: K, record: Setup[K][number]): Promise<string | void> {
     switch (collection) {
       case "accounts": return this.fresh(await this.saveAccount(record as Account));
-      case "rules": return this.fresh(await this.saveRule(record as LimitRule, setup));
+      case "rules": return this.created(this.ruleIds, await this.saveRule(record as LimitRule));
       case "departmentMappings": return this.fresh(await this.saveDepartment(record as DepartmentMapping));
       case "actionTypes": return this.fresh(await this.saveActionType(record as ActionType));
-      case "subscriptions": return this.fresh(await this.saveSubscription(record as AlertSubscription, setup));
+      case "subscriptions": return this.created(this.subscriptionIds, await this.saveSubscription(record as AlertSubscription));
       default: throw new NotConnectedError(collection === "buMappings" ? "Business unit codes" : "Care units", "They have no Dataverse table yet, so they cannot be saved.");
     }
   }
@@ -195,16 +210,17 @@ export class DataverseSetupRepository implements SetupRepository {
     else must("Account", await AccountsService.create(asBase<AccountsBase>(base)));
   }
 
-  private async saveRule(r: LimitRule, setup: Setup | null) {
+  /** Returns the id of the row when it was created (not when it was updated). */
+  private async saveRule(r: LimitRule): Promise<string | undefined> {
     if (!isGuid(r.accountId)) throw new Error("Choose an account from Dataverse for this rule.");
     const fields = asBase<Ilc_limitrulesBase>({
-      "ilc_Account@odata.bind": bind("accounts", r.accountId), ilc_businessunitcode: r.buId === "All" ? ALL_BUSINESS_UNITS_CODE : this.buCode(setup, r.buId),
+      "ilc_Account@odata.bind": bind("accounts", r.accountId), "ilc_BusinessUnit@odata.bind": this.buBind(r.buId),
       ilc_limitgroup: RULE_GROUP.code(r.group), ilc_limitamount: r.limit, ilc_amberatpercent: r.amber, ilc_redatpercent: r.red, ilc_minimumsample: r.min,
       ilc_rushdaythresholdpercent: r.rush, ilc_effectivefrom: r.from, ilc_effectiveto: r.to || null, ...(r.status === "Active" ? RULE_STATE.active : RULE_STATE.inactive),
     });
     const guid = this.ruleIds.guid(r.id);
-    if (guid) must("Limit rule", await Ilc_limitrulesService.update(guid, fields));
-    else must("Limit rule", await Ilc_limitrulesService.create(fields));
+    if (guid) { must("Limit rule", await Ilc_limitrulesService.update(guid, fields)); return undefined; }
+    return must("Limit rule", await Ilc_limitrulesService.create(withoutEmptyLookups(fields))).ilc_limitruleid;
   }
 
   private async saveDepartment(m: DepartmentMapping) {
@@ -225,7 +241,8 @@ export class DataverseSetupRepository implements SetupRepository {
     else must("Action type", await Ilc_actiontypesService.create(fields));
   }
 
-  private async saveSubscription(s: AlertSubscription, setup: Setup | null) {
+  /** Returns the id of the row when it was created (not when it was updated). */
+  private async saveSubscription(s: AlertSubscription): Promise<string | undefined> {
     const instant = s.type === "instant";
     if (s.accountId !== "All" && !isGuid(s.accountId)) throw new Error("Choose an account from Dataverse for this subscription.");
     const scope: Record<string, string | null> = {};
@@ -233,7 +250,7 @@ export class DataverseSetupRepository implements SetupRepository {
     const fields = asBase<Ilc_alertsubscriptionsBase>({
       ilc_type: SUBSCRIPTION_TYPE.code(instant ? "alert" : "summary"),
       "ilc_Account@odata.bind": s.accountId === "All" ? null : bind("accounts", s.accountId),
-      ilc_businessunitcode: this.buCode(setup, s.buId), ilc_limitgroup: s.group === "All" ? null : SUBSCRIPTION_GROUP.code(s.group),
+      "ilc_BusinessUnit@odata.bind": this.buBind(s.buId), ilc_limitgroup: s.group === "All" ? null : SUBSCRIPTION_GROUP.code(s.group),
       ilc_sendwhen: instant && s.sendWhen ? SEND_WHEN.code(s.sendWhen) : null, ilc_teamschatorchannellink: s.teamsLink ? trunc(s.teamsLink, 500) : null,
       ilc_sendtime: instant ? null : s.time || null, ...scope, ...(s.active ? SUBSCRIPTION_STATE.active : SUBSCRIPTION_STATE.inactive),
     });
@@ -243,8 +260,9 @@ export class DataverseSetupRepository implements SetupRepository {
     const opened = s.peopleAtOpen ?? s.people;
     let guid = this.subscriptionIds.guid(s.id), isNew = false;
     if (guid) must("Alert subscription", await Ilc_alertsubscriptionsService.update(guid, fields));
-    else { guid = must("Alert subscription", await Ilc_alertsubscriptionsService.create(fields)).ilc_alertsubscriptionid; isNew = true; }
+    else { guid = must("Alert subscription", await Ilc_alertsubscriptionsService.create(withoutEmptyLookups(fields))).ilc_alertsubscriptionid; isNew = true; }
     await this.syncRecipients(guid, isNew ? [] : opened, wanted, isNew);
+    return isNew ? guid : undefined;
   }
 
   /**

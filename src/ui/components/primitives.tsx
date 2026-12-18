@@ -1,9 +1,12 @@
-import React, { useEffect, useRef, useState, type ReactNode } from "react";
+import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ALERT_LABEL, ALERT_SEVERITY, isExpected, SAFETY, STATUS_LABEL } from "../../domain/constants";
 import { int } from "../../domain/format";
+import { SCREENS, type ScreenId } from "../../domain/permissions";
+import { GROUP_META } from "../../navigation";
 import { useApp } from "../../state/AppStore";
 import type { AlertType, LimitStatus } from "../../domain/types";
 import { Icon, type IconName } from "../icons";
+import { DateInput, Dropdown, TimeInput, fieldClass, isChosen, problemText, type FloatMode, type Opt, type Problem } from "./pickers";
 
 type Tone = "ok" | "warn" | "bad" | "info" | "muted" | "brand";
 export const TONE_OF: Record<LimitStatus, Tone> = { green: "ok", amber: "warn", red: "bad", nodata: "muted" };
@@ -29,23 +32,28 @@ export function Button({ kind, size, icon, children, ...rest }: { kind?: "primar
   return <button type="button" className={["btn", kind, size].filter(Boolean).join(" ")} {...rest}>{icon && <Icon name={icon} size={size ? 15 : 17} />}{children}</button>;
 }
 
-export function Field({ label, hint, wide, children, htmlFor }: { label: ReactNode; hint?: ReactNode; wide?: boolean; children: ReactNode; htmlFor?: string }) {
-  return <div className={"field" + (wide ? " wide" : "")}><label htmlFor={htmlFor}>{label}</label>{children}{hint && <span className="hint">{hint}</span>}</div>;
+/**
+ * Label, control and hint. `float` draws the label inside the box until the box has a value or focus (`filled` says it has one),
+ * then on its top border; "fixed" keeps it on the border (segmented controls, buttons); "search" leaves room for the magnifier.
+ */
+export function Field({ label, hint, error, wide, children, htmlFor, float, filled, disabled, invalid }: { label: ReactNode; hint?: ReactNode; error?: Problem; wide?: boolean; children: ReactNode; htmlFor?: string; float?: FloatMode; filled?: boolean; disabled?: boolean; invalid?: boolean }) {
+  const msg = problemText(error);
+  return <div className={fieldClass({ wide, float, filled, disabled, invalid: invalid || !!error })}><label htmlFor={htmlFor}>{label}</label>{children}{msg ? <span className="hint err" role="alert">{msg}</span> : hint && <span className="hint">{hint}</span>}</div>;
 }
-type Opt = string | [string, string] | [string, string, boolean];
-export function Select({ label, value, onChange, options, disabled, wide, hint, style, ariaLabel }: { label?: string; value: string; onChange: (v: string) => void; options: Opt[]; disabled?: boolean; wide?: boolean; hint?: string; style?: React.CSSProperties; ariaLabel?: string }) {
-  const sel = (
-    <select className="select" aria-label={label || ariaLabel} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} style={style}>
-      {options.map((o) => { const a = Array.isArray(o) ? o : [o, o]; return <option key={a[0]} value={a[0]} disabled={!!a[2]}>{a[1]}</option>; })}
-    </select>
-  );
-  return label ? <Field label={label} wide={wide} hint={hint}>{sel}</Field> : sel;
+/** A dropdown in the app's theme (src/ui/components/pickers.tsx), not the browser's own list. */
+export function Select({ label, value, onChange, options, disabled, wide, hint, error, onBlur, style, ariaLabel }: { label?: string; value: string; onChange: (v: string) => void; options: Opt[]; disabled?: boolean; wide?: boolean; hint?: string; error?: Problem; onBlur?: () => void; style?: React.CSSProperties; ariaLabel?: string }) {
+  const sel = <Dropdown label={label} ariaLabel={ariaLabel} value={value} disabled={disabled} onChange={onChange} options={options} style={style} invalid={!!error} onBlur={onBlur} />;
+  return label ? <Field label={label} wide={wide} hint={hint} error={error} float filled={isChosen(options, value)} disabled={disabled}>{sel}</Field> : sel;
 }
-export function TextInput({ label, value, onChange, disabled, wide, type = "text", hint, placeholder, error }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean; wide?: boolean; type?: string; hint?: ReactNode; placeholder?: string; error?: boolean }) {
-  return <Field label={label} wide={wide} hint={hint}><input className={"input" + (error ? " err" : "")} type={type} aria-label={label} value={value} disabled={disabled} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} /></Field>;
+/** `error` is a message (red input, the message under it) or true (red input only); `onBlur` is called when the person leaves the input. */
+export function TextInput({ label, value, onChange, disabled, wide, type = "text", hint, placeholder, error, onBlur }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean; wide?: boolean; type?: string; hint?: ReactNode; placeholder?: string; error?: Problem; onBlur?: () => void }) {
+  // Dates and times use the app's own pickers, never the browser's.
+  if (type === "date") return <DateInput label={label} value={value} onChange={onChange} disabled={disabled} wide={wide} hint={hint} error={error} onBlur={onBlur} />;
+  if (type === "time") return <TimeInput label={label} value={value} onChange={onChange} disabled={disabled} wide={wide} hint={hint} error={error} onBlur={onBlur} />;
+  return <Field label={label} wide={wide} hint={hint} error={error} float filled={value !== ""} disabled={disabled}><input className={"input" + (error ? " err" : "")} type={type} aria-label={label} aria-invalid={error ? true : undefined} value={value} disabled={disabled} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} /></Field>;
 }
-export function NumberInput({ label, value, onChange, hint, min, max, step }: { label: string; value: number | ""; onChange: (v: number | "") => void; hint?: string; min?: number; max?: number; step?: number }) {
-  return <Field label={label} hint={hint}><input className="input" type="number" aria-label={label} value={value} min={min} max={max} step={step} onChange={(e) => onChange(e.target.value === "" ? "" : +e.target.value)} /></Field>;
+export function NumberInput({ label, value, onChange, hint, error, onBlur, min, max, step, wide }: { label: string; value: number | ""; onChange: (v: number | "") => void; hint?: ReactNode; error?: Problem; onBlur?: () => void; min?: number; max?: number; step?: number; wide?: boolean }) {
+  return <Field label={label} hint={hint} error={error} wide={wide} float filled={value !== ""}><input className={"input" + (error ? " err" : "")} type="number" aria-label={label} aria-invalid={error ? true : undefined} value={value} min={min} max={max} step={step} onChange={(e) => onChange(e.target.value === "" ? "" : +e.target.value)} onBlur={onBlur} /></Field>;
 }
 export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: [T, string][]; label: string }) {
   return <div className="seg" role="group" aria-label={label}>{options.map(([k, l]) => <button key={k} type="button" aria-pressed={value === k} onClick={() => onChange(k)}>{l}</button>)}</div>;
@@ -60,21 +68,62 @@ export function Tabs<T extends string>({ items, value, onChange }: { items: [T, 
 export function QuickChips<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: [T, string, number?][] }) {
   return <div className="qchips">{items.map(([k, l, n]) => <button key={k} type="button" className="qchip" aria-pressed={value === k} onClick={() => onChange(k)}>{l}{n != null && <span className="c">{n}</span>}</button>)}</div>;
 }
-export function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
-  return <label className="search"><Icon name="search" size={17} /><input aria-label={placeholder} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />{value && <button type="button" className="link" aria-label="Clear search" onClick={() => onChange("")}><Icon name="x" size={14} /></button>}</label>;
+/** A search box with its own floating label (the placeholder shows once the box has focus). */
+export function SearchBox({ value, onChange, placeholder, label = "Search" }: { value: string; onChange: (v: string) => void; placeholder: string; label?: string }) {
+  return (
+    <Field label={label} float="search" filled={value !== ""}>
+      <label className="search"><Icon name="search" size={17} /><input aria-label={placeholder} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />{value && <button type="button" className="link" aria-label="Clear search" onClick={() => onChange("")}><Icon name="x" size={14} /></button>}</label>
+    </Field>
+  );
 }
 
+const flat = (s: string) => s.toLowerCase().replace(/&/g, "and").replace(/\s*\(test\)/g, "").replace(/\s+/g, " ").trim();
+/** Where the page sits: its menu group, the parent page when there is one, then the page itself (the last crumb, not a link). */
+function useCrumbs(title: string, eyebrow?: string) {
+  const c = useApp();
+  const meta = SCREENS[c.screen], group = GROUP_META[meta.group].label;
+  const open = (id: ScreenId) => () => { c.go(id, true); };
+  const first = c.navigation.find((i) => i.group === meta.group);
+  const out: { label: string; go?: () => void }[] = [{ label: group, go: first && first.id !== c.screen ? open(first.id) : undefined }];
+  if (eyebrow && flat(eyebrow) !== flat(group) && flat(eyebrow) !== flat(meta.title)) {
+    const parent = c.navigation.find((i) => flat(i.title) === flat(eyebrow));
+    out.push({ label: eyebrow, go: parent && parent.id !== c.screen ? open(parent.id) : undefined });
+  }
+  if (flat(title) === flat(meta.title)) out.push({ label: meta.title });
+  else out.push({ label: meta.title, go: open(c.screen) }, { label: title });
+  return out;
+}
+/** The breadcrumb trail of the current page. `lead` is an extra first crumb (a `<li>`), such as the app name in the header. */
+export function Crumbs({ title, eyebrow, lead }: { title: string; eyebrow?: string; lead?: ReactNode }) {
+  const crumbs = useCrumbs(title, eyebrow);
+  return (
+    <nav className="crumbs" aria-label="Breadcrumb"><ol>
+      {lead}
+      {crumbs.map((k, i) => {
+        const last = i === crumbs.length - 1;
+        return <li key={i}>{k.go && !last ? <button type="button" onClick={k.go}>{k.label}</button> : <span aria-current={last ? "page" : undefined}>{k.label}</span>}</li>;
+      })}
+    </ol></nav>
+  );
+}
+/** The page's title and parent page are shown in the app header (see `Shell`); each `PageHead` hands them over through this. */
+export type HeadInfo = { title: string; eyebrow?: string } | null;
+export const HeadContext = createContext<((h: HeadInfo) => void) | null>(null);
 /**
- * Page heading (Talent Acquisition `exp020-heading`): a Back button beside the title whenever the page was
- * opened from another view, an optional eyebrow naming the parent area, the title, a short description and actions.
- * Back steps through history, so the previous view comes back with its filters, selection and scroll position.
+ * Page heading. The title and the breadcrumb trail live in the app header; this is what sits under it: a Back button whenever the
+ * page was opened from another view (Back steps through history, so the previous view comes back with its filters, selection and
+ * scroll position), a short description and the page's actions. `eyebrow` names a parent page that is not the menu group (a crumb).
  */
 export function PageHead({ title, sub, children, eyebrow }: { title: string; sub?: ReactNode; children?: ReactNode; eyebrow?: string }) {
-  const c = useApp();
+  const c = useApp(), setHead = useContext(HeadContext);
+  useLayoutEffect(() => { setHead?.({ title, eyebrow }); return () => setHead?.(null); }, [title, eyebrow]);
+  // Without the app header around it (no provider) the title stays here.
+  const own = !setHead;
+  if (!own && !c.backLabel && !sub && !children) return null;
   return (
     <header className="page-head">
       {c.backLabel && <button type="button" className="btn icon-only" aria-label={`Back to ${c.backLabel}`} title={`Back to ${c.backLabel}`} onClick={c.back}><Icon name="chevronLeft" size={20} /></button>}
-      <div className="ph-copy">{eyebrow && <span className="eyebrow">{eyebrow}</span>}<h1>{title}</h1>{sub && <p>{sub}</p>}</div>
+      <div className="ph-copy">{own && <h1>{title}</h1>}{sub && <p>{sub}</p>}</div>
       {children && <div className="acts">{children}</div>}
     </header>
   );
@@ -123,7 +172,8 @@ export function Modal({ title, sub, onClose, children, foot, wide, status, dange
       <div className={"modal" + (wide ? " wide" : "") + (danger ? " danger" : "")} role="dialog" aria-modal="true" aria-label={title} ref={ref} tabIndex={-1}>
         <div className="modal-head"><div><h2>{title}</h2>{sub && <p>{sub}</p>}</div><button type="button" className="btn ghost x x-close" aria-label="Close" onClick={onClose}><Icon name="x" size={18} /></button></div>
         <div className="modal-body">{children}</div>
-        <div className="modal-foot">{status && <span className="status"><i />{status}</span>}<button type="button" className="btn ghost" onClick={onClose}>Cancel</button>{foot}</div>
+        {/* Pressing a footer button must not take focus from the field being edited: leaving the field shows its message, which moves the button before the click lands. */}
+        <div className="modal-foot" onMouseDown={(e) => { if ((e.target as HTMLElement).closest("button")) e.preventDefault(); }}>{status && <span className="status"><i />{status}</span>}<button type="button" className="btn ghost" onClick={onClose}>Cancel</button>{foot}</div>
       </div>
     </div>
   );

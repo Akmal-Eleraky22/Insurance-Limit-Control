@@ -71,10 +71,11 @@ export function createRepositories(scenario: ScenarioDef): Repositories {
     live: { setup: live, operations: live },
     setup: setup ?? mock.setup,
     operations: setup ? new DataverseOperationsRepository(setup) : mock.operations,
-    // People are the Dataverse users whenever the setup is live, whatever the Business Unit switch says.
+    // People are the Dataverse users, and business units are the business unit table, whenever the setup is live (rules and subscriptions
+    // point at business units), whatever the Business Unit switch says.
     reference:
       DATA_SOURCES.businessUnits === "dataverse" || live
-        ? new DataverseReferenceRepository(mock.reference, { units: DATA_SOURCES.businessUnits === "dataverse", people: live })
+        ? new DataverseReferenceRepository(mock.reference, { units: DATA_SOURCES.businessUnits === "dataverse" || live, people: live })
         : mock.reference,
     snapshots: scenario.id === "snap" && liveSnapshots() ? new DataverseChargeSnapshotRepository() : mock.snapshots,
     user: rolesEnforced() ? dataverseUser : mock.user,

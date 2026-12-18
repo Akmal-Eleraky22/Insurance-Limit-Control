@@ -1,14 +1,16 @@
 import { useMemo, useState } from "react";
 import { hasLevel, levelScope } from "../../../domain/engine/alerts";
-import { fmtDay, iso, isoToDay, shortDay } from "../../../domain/calendar";
+import { fmtDay, iso, isoToDay } from "../../../domain/calendar";
 import { FIELD, RANK, unitLow, valName } from "../../../domain/constants";
 import { cut, fieldValue, filterLines, level, pathText, rowStatus, sameScope, totals, type CutRow } from "../../../domain/engine/drill";
 import { worse } from "../../../domain/engine/limits";
 import { VT_LABEL, type ResolvedLine, type VT } from "../../../domain/engine/readModel";
 import { avg, int, pct, sar, signed } from "../../../domain/format";
 import type { LimitStatus, Scope, ScopeField } from "../../../domain/types";
+import { actionTypesFor } from "../act/ActionForms";
+import { DateRangeInput } from "../../components/pickers";
 import { useData } from "../../../state/AppStore";
-import { Button, Card, Check, Chip, Empty, Field, LevelChip, PageHead, Safety, SearchBox, Segmented, Select } from "../../components/primitives";
+import { Button, Card, Check, Chip, Empty, Field, LevelChip, PageHead, Safety, SearchBox, Segmented } from "../../components/primitives";
 import { KeyStrip, NoRule, NoSource } from "./common";
 import { detailCut, detailTotals, filterDetails, roundingTolerance, type DetailCutRow, type DetailLine } from "../../../domain/engine/snapshots";
 
@@ -52,7 +54,6 @@ function PatientDrill() {
   }, [lines, view, open, L, vt, c.rule, min, q, cuts.join()]);
   const head = <PageHead title="Drill-down" sub={c.title} />;
   if (!c.rule || !c.m) return <>{head}<NoRule /></>;
-  const dayOpts = Array.from({ length: c.asof }, (_, i) => [String(i + 1), shortDay(i + 1)] as [string, string]);
   // The alert popup shows the row's month-to-date status as of the as-of day: the figures the alert engine uses, whatever days the table is filtered to.
   const alertOn = (x: Row, nm: string) => {
     const m = level(c.x, x.scope, c.asof, c.rule!, min);
@@ -62,6 +63,7 @@ function PatientDrill() {
   const hot = RANK[worse(c.m.status, c.m.projStatus)] > 0;
   const mine = (o: { accountId: string; buId: string; group: string }) => o.accountId === c.sel.accountId && o.buId === c.sel.buId && o.group === g;
   const acts = c.data.ops.actions.filter(mine);
+  const canAct = (sc: Scope) => actionTypesFor(c.data.setup.actionTypes, sc).length > 0;
   // Level subscriptions (Settings › Alert subscriptions) that watch this rule.
   const wat = c.data.setup.subscriptions.filter((s) => s.active && s.type === "instant" && hasLevel(s) && (s.accountId === "All" || s.accountId === c.sel.accountId) && (s.buId === "All" || s.buId === c.sel.buId) && (s.group === "All" || s.group === g)).map((s) => ({ scope: levelScope(s) }));
   const [split, setSplitState] = useState(() => localStorage.getItem("ilc.drill.split") === "1");
@@ -81,10 +83,11 @@ function PatientDrill() {
       )}
       <Card>
         <div className="toolbar">
-          <Field label="Start from"><Segmented label="Start from" value={view} onChange={(v) => c.setDrill({ view: v, open: {} })} options={cuts.map((k) => [k, FIELD[k]] as [ScopeField, string])} /></Field>
-          <Select label="From day" value={String(f.from || 1)} onChange={(v) => c.setDrill({ from: +v === 1 ? null : +v, to: f.to && f.to < +v ? +v : f.to })} options={dayOpts} />
-          <Select label="To day" value={String(Math.min(f.to || c.asof, c.asof))} onChange={(v) => c.setDrill({ to: +v === c.asof ? null : +v, from: f.from && f.from > +v ? +v : f.from })} options={dayOpts} />
-          <Field label="Search"><SearchBox value={f.q} onChange={(v) => c.setDrill({ q: v })} placeholder={`Search ${levels.map((k) => FIELD[k].toLowerCase()).join(", ")}`} /></Field>
+          <Field label="Start from" float="fixed"><Segmented label="Start from" value={view} onChange={(v) => c.setDrill({ view: v, open: {} })} options={cuts.map((k) => [k, FIELD[k]] as [ScopeField, string])} /></Field>
+          <DateRangeInput label="Dates" from={iso(f.from || 1)} to={iso(Math.min(f.to || c.asof, c.asof))} min={iso(1)} max={iso(c.asof)} today={iso(c.today)}
+            presets={[{ label: "Whole month to date", from: iso(1), to: iso(c.asof) }, { label: "Last 7 days", from: iso(Math.max(1, c.asof - 6)), to: iso(c.asof) }, { label: "Latest day", from: iso(c.asof), to: iso(c.asof) }]}
+            onChange={(a, b) => { const x = isoToDay(a), y = isoToDay(b); c.setDrill({ from: x === 1 ? null : x, to: y === c.asof ? null : y }); }} />
+          <SearchBox value={f.q} onChange={(v) => c.setDrill({ q: v })} placeholder={`Search ${levels.map((k) => FIELD[k].toLowerCase()).join(", ")}`} />
           <div className="grow" style={{ display: "flex", gap: 8 }}>
             {(f.from || f.to) && <Button onClick={() => c.setDrill({ from: null, to: null })}>Whole month to date</Button>}
             {Object.keys(open).length > 0 && <Button onClick={() => c.setDrill({ open: {} })}>Close all</Button>}
@@ -117,7 +120,7 @@ function PatientDrill() {
                   <td className={"n" + (showSplit ? " gl" : "")}><b>{int(r.charge)}</b></td><td className="n">{avg(r.avg)}</td>
                   {!vt && <td className={"n " + (r.contribution > 0 ? "t-red" : "")}><b>{signed(r.contribution)}</b></td>}
                   {c.perms.createAction && <td><div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-                    <Button size="xs" disabled={miss} title={miss ? "The value is missing in the feed" : undefined} aria-label={"Create action for " + nm} onClick={() => c.setActionDraft({ scope: x.scope, level: true, direction: vt ? "" : r.contribution > 0 && hot ? "Decrease" : "" })}>Action</Button>
+                    <Button size="xs" disabled={miss || !canAct(x.scope)} title={miss ? "The value is missing in the feed" : !canAct(x.scope) ? "No action type allows this level" : undefined} aria-label={"Create action for " + nm} onClick={() => c.setActionDraft({ scope: x.scope, level: true, direction: vt ? "" : r.contribution > 0 && hot ? "Decrease" : "" })}>Action</Button>
                     {c.perms.editSetup && <Button size="xs" disabled={miss} title={miss ? "The value is missing in the feed" : "Put an alert on this row"} aria-label={"Subscribe to alerts for " + nm} onClick={() => alertOn(x, nm)}>Alert</Button>}
                   </div></td>}
                 </tr>
@@ -179,6 +182,7 @@ function SnapshotDrill() {
   const hot = RANK[worse(c.m.status, c.m.projStatus)] > 0;
   const mine = (o: { accountId: string; buId: string; group: string }) => o.accountId === c.sel.accountId && o.buId === c.sel.buId && o.group === g;
   const acts = c.data.ops.actions.filter(mine);
+  const canAct = (sc: Scope) => actionTypesFor(c.data.setup.actionTypes, sc).length > 0;
   const wat = c.data.setup.subscriptions.filter((s) => s.active && s.type === "instant" && hasLevel(s) && (s.accountId === "All" || s.accountId === c.sel.accountId) && (s.buId === "All" || s.buId === c.sel.buId) && (s.group === "All" || s.group === g)).map((s) => ({ scope: levelScope(s) }));
   // A status exists only for a row that is one SQL row; above that the popup says so instead of showing a figure.
   const alertOn = (x: SRow, nm: string) => c.setSubscriptionDraft({ accountId: c.sel.accountId, buId: c.sel.buId, group: g, scope: x.scope, name: valName(x.r.v), path: nm, now: { status: x.s, avg: x.r.exact ? x.r.avg : null, limit: L, min, exact: x.r.exact } });
@@ -203,8 +207,8 @@ function SnapshotDrill() {
       )}
       <Card>
         <div className="toolbar">
-          <Field label="Start from"><Segmented label="Start from" value={view} onChange={(v) => c.setDrill({ view: v, open: {} })} options={cuts.map((k) => [k, FIELD[k]] as [ScopeField, string])} /></Field>
-          <Field label="Search"><SearchBox value={f.q} onChange={(v) => c.setDrill({ q: v })} placeholder={`Search ${levels.map((k) => FIELD[k].toLowerCase()).join(", ")}`} /></Field>
+          <Field label="Start from" float="fixed"><Segmented label="Start from" value={view} onChange={(v) => c.setDrill({ view: v, open: {} })} options={cuts.map((k) => [k, FIELD[k]] as [ScopeField, string])} /></Field>
+          <SearchBox value={f.q} onChange={(v) => c.setDrill({ q: v })} placeholder={`Search ${levels.map((k) => FIELD[k].toLowerCase()).join(", ")}`} />
           <div className="grow" style={{ display: "flex", gap: 8 }}>{Object.keys(open).length > 0 && <Button onClick={() => c.setDrill({ open: {} })}>Close all</Button>}</div>
         </div>
         <Safety />
@@ -229,7 +233,7 @@ function SnapshotDrill() {
                   <td className="n">{r.exact ? avg(r.avg) : "—"}</td>
                   <td className={"n " + (r.contribution != null && r.contribution > 0 ? "t-red" : "")}>{r.contribution == null ? "—" : <b>{signed(r.contribution)}</b>}</td>
                   {c.perms.createAction && <td><div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-                    <Button size="xs" disabled={miss} title={miss ? "The value is missing in the source" : undefined} aria-label={"Create action for " + nm} onClick={() => c.setActionDraft({ scope: x.scope, level: true, direction: r.contribution != null && r.contribution > 0 && hot ? "Decrease" : "" })}>Action</Button>
+                    <Button size="xs" disabled={miss || !canAct(x.scope)} title={miss ? "The value is missing in the source" : !canAct(x.scope) ? "No action type allows this level" : undefined} aria-label={"Create action for " + nm} onClick={() => c.setActionDraft({ scope: x.scope, level: true, direction: r.contribution != null && r.contribution > 0 && hot ? "Decrease" : "" })}>Action</Button>
                     {c.perms.editSetup && <Button size="xs" disabled={miss} title={miss ? "The value is missing in the source" : "Put an alert on this row"} aria-label={"Subscribe to alerts for " + nm} onClick={() => alertOn(x, nm)}>Alert</Button>}
                   </div></td>}
                 </tr>
