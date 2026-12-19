@@ -23,6 +23,7 @@ import { simulateExecution } from "../src/domain/engine/execution";
 import { ALERT_LABEL, DOCTOR_LEVEL_AUDIENCES, DOCTOR_LEVEL_ROLES, GROUP_LABEL } from "../src/domain/constants";
 import { ILC_ROLE_NAMES, roleFromDataverseRoles } from "../src/domain/securityRoles";
 import { permsFor } from "../src/domain/permissions";
+import { ACTION_LEVEL } from "../src/data/dataverse/choices";
 import { buildSnapshotModel, detailCut, detailTotals, detailValues, filterDetails, latestLoad, normalizeDataDate, resolveDetails, roundingTolerance, snapshotDateOn, SOURCE_BU } from "../src/domain/engine/snapshots";
 import { createTestSnapshots, TEST_SNAPSHOT_GAP_DAY, TEST_SNAPSHOT_STALE_DAY } from "../src/data/mock/testSnapshots";
 import { snapshotSetup } from "../src/data/mock/mockRepositories";
@@ -60,6 +61,7 @@ check("ICU average example: 1,020,000 ÷ 150 nights = 6,800", near(calculateIcuA
   check("Roles: no Insurance Limit Control role → none", roleFromDataverseRoles(["System Administrator", "Basic User"]) === "none" && roleFromDataverseRoles([]) === "none");
   check("Roles: similar names do not match", roleFromDataverseRoles(["Insurance Limit Control - Admins", "Insurance Limit Control Admin", "ILC - Admin"]) === "none");
   check("Roles: spaces and case tolerated", roleFromDataverseRoles(["  insurance limit control -  view only "]) === "viewer");
+  check("Action type levels: Specialty, Doctor, Diagnosis and Service map to their Dataverse choice and back", (["spec", "doc", "dx", "svc"] as const).every((f) => { const c = ACTION_LEVEL.code(f); return c != null && ACTION_LEVEL.value(c) === f; }) && ACTION_LEVEL.code("svc") === 100000004);
   const pa = permsFor("admin"), pu = permsFor("analyst"), pv = permsFor("viewer"), pn = permsFor("none");
   const settings = ["rules", "subscriptions", "settings", "activity", "mapping"];
   check("Perms Admin: Monitor + Settings, every change", ["overview", "status", "drill", "alerts", ...settings].every((x) => pa.screens.includes(x as never)) && pa.editSetup && pa.ack && pa.createAction);
@@ -295,6 +297,53 @@ check("ICU average example: 1,020,000 ÷ 150 nights = 6,800", near(calculateIcuA
       const loads = latestLoad([twin("a", 136, "2026-12-18T01:46:00Z"), twin("b", 340, "2026-12-18T01:47:00Z"), twin("old", 999, "2026-12-17T22:00:00Z")]);
       check("Details: rows with the same values in one load are all kept", loads.kept.map((r) => r.id).sort().join(",") === "a,b" && loads.duplicates === 1, loads.kept.map((r) => r.id).join(","));
       check("Details: rounding tolerance is half a unit per row", roundingTolerance(2971) === 1485.5 && roundingTolerance(0) === 1);
+
+      /* ---- Business unit and Account Name lookups ---- */
+      const row = (o: { d: number; bu?: string; contractor?: string; accountName?: string; n: number; c: number; at: string }) =>
+        ({ id: `${o.bu || "x"}-${o.d}-${o.at}`, dataDate: iso(o.d), contractor: o.contractor ?? "Bupa", accountName: o.accountName, buId: o.bu, department: "OPD & ER", charge: o.c, uniquePatients: o.n, createdOn: o.at });
+      const T = (h: number) => `2026-12-19T${String(h).padStart(2, "0")}:00:00Z`;
+      const rows = [
+        row({ d: 15, n: 80, c: 900, at: T(1) }),                                              // an older load with no unit
+        row({ d: 16, bu: "bu-A", n: 100, c: 1000, at: T(2) }),
+        row({ d: 17, bu: "bu-A", n: 999, c: 9999, at: T(3) }),                                // an older copy of A on 17: replaced
+        row({ d: 17, bu: "bu-A", n: 150, c: 1800, at: T(9) }),
+        row({ d: 17, bu: "bu-B", contractor: "", accountName: "bupa", n: 50, c: 600, at: T(4) }),  // account only from the lookup, other letter case
+        row({ d: 18, bu: "bu-B", contractor: "", accountName: "BUPA", n: 70, c: 900, at: T(5) }),
+      ];
+      const bm = buildSnapshotModel(rows, sset);
+      const at = (k: string, d: number) => { const x = bm.model.idx.get(k); return x ? evaluate(x, brule, d) : null; };
+      const kA = ruleKey("acc-bupa", "bu-A", "OPD_ER"), kB = ruleKey("acc-bupa", "bu-B", "OPD_ER"), kAll = ruleKey("acc-bupa", SOURCE_BU.id, "OPD_ER");
+      check("Business unit: the units of the rows are listed", bm.info.buIds.join() === "bu-A,bu-B", bm.info.buIds.join());
+      check("Business unit: a later load of the same unit and day replaces the older copy", bm.info.duplicates === 1 && at(kA, 17)!.N === 150 && near(at(kA, 17)!.C, 1800, 0.01));
+      check("Business unit: each unit has its own series", !!at(kA, 16) && at(kA, 16)!.N === 100 && !!at(kB, 17) && at(kB, 17)!.N === 50 && near(at(kB, 18)!.C, 900, 0.01));
+      check("Account Name: a row with no Contractor Name is matched by the lookup name, any letter case", bm.info.unmapped.length === 0 && at(kB, 18)!.N === 70, JSON.stringify(bm.info.unmapped.map((u) => u.code)));
+      check("All hospitals: the units added together, a unit not loaded on a day keeps its last figures",
+        at(kAll, 16)!.N === 100 && at(kAll, 17)!.N === 200 && near(at(kAll, 17)!.C, 2400, 0.01) && at(kAll, 18)!.N === 220 && near(at(kAll, 18)!.C, 2700, 0.01),
+        [16, 17, 18].map((d) => `${at(kAll, d)!.N}/${at(kAll, d)!.C.toFixed(0)}`).join(" "));
+      check("All hospitals: rows without a unit count only before the first unit row", at(kAll, 15)!.N === 80 && near(at(kAll, 15)!.C, 900, 0.01) && at(kAll, 16)!.N === 100);
+      const legacy = buildSnapshotModel([row({ d: 16, n: 100, c: 1000, at: T(1) }), row({ d: 17, n: 150, c: 1500, at: T(2) })], sset);
+      check("All hospitals: rows with no unit at all behave as before (one series, no unit series)", legacy.info.buIds.length === 0 && !!legacy.model.idx.get(kAll) && !legacy.model.idx.get(kA) && evaluate(legacy.model.idx.get(kAll)!, brule, 17).N === 150);
+      const empty = buildSnapshotModel([row({ d: 17, contractor: "", n: 1, c: 1, at: T(1) })], sset);
+      check("Account Name: a row with neither a Contractor Name nor an account is unmapped, not counted", empty.info.unmapped.length === 1 && empty.info.unmapped[0].code === "(empty)" && empty.model.idx.size === 0);
+
+      // The Account Name lookup carries the id of the account record (Account table): that id is matched first.
+      const refRow = (ref: string) => ({ ...row({ d: 17, bu: "bu-A", contractor: "", n: 5, c: 50, at: T(1) }), accountRef: ref });
+      const byRef = buildSnapshotModel([refRow("acc-bupa")], sset);
+      check("Account Name: the record id of the lookup resolves the account", byRef.info.unmapped.length === 0 && byRef.model.idx.size > 0);
+      const otherRef = buildSnapshotModel([refRow("11111111-2222-3333-4444-555555555555")], sset);
+      check("Account Name: a record that is not a loaded account is unmapped and shown by a short id",
+        otherRef.info.unmapped.length === 1 && otherRef.info.unmapped[0].code === "Account 11111111" && otherRef.model.idx.size === 0, JSON.stringify(otherRef.info.unmapped.map((u) => u.code)));
+      const noCode = { ...sset, accounts: sset.accounts.map((a) => (a.id === "acc-bupa" ? { ...a, name: "bupa", dotcareCode: "" } : a)) };
+      const byText = buildSnapshotModel([row({ d: 17, bu: "bu-A", contractor: "Bupa", n: 5, c: 50, at: T(1) })], noCode);
+      check("Contractor text: an account with no code is matched by its name, any letter case", byText.info.unmapped.length === 0 && byText.model.idx.size > 0, JSON.stringify(byText.info.unmapped.map((u) => u.code)));
+
+      const base = det[0];
+      const drow = (id: string, bu: string | undefined, createdOn: string, extra: Record<string, unknown> = {}) => ({ ...base, id, buId: bu, createdOn, ...extra });
+      const dl = latestLoad([drow("a1", "bu-A", T(1)), drow("a2", "bu-A", T(9)), drow("b1", "bu-B", T(1)), drow("n1", undefined, T(1))]);
+      check("Details: a load is one DataDate and business unit, so another unit's load is not replaced", dl.kept.map((r) => r.id).sort().join() === "a2,b1,n1" && dl.duplicates === 1, dl.kept.map((r) => r.id).join());
+      const dr = resolveDetails([drow("p", "bu-A", T(1)), drow("q", "bu-B", T(1), { contractor: "", accountName: "bupa" }), drow("r", "bu-B", T(1), { contractor: "", accountName: "" })], sset);
+      check("Details: lines carry their business unit; the Account Name lookup resolves the account; an empty one is unmapped",
+        dr.lines.map((l) => l.bu + ":" + l.accountId).sort().join() === "bu-A:acc-bupa,bu-B:acc-bupa" && dr.unmapped.length === 1 && dr.unmapped[0].code === "(empty)", JSON.stringify(dr.unmapped.map((u) => u.code)));
 
       // Unmapped contractor and a night-unit department are reported, not counted.
       const extra = [

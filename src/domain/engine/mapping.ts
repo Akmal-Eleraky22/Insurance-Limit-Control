@@ -49,7 +49,7 @@ export interface Resolver {
 /** Exact-match lookups. Inactive mappings are not used to resolve incoming records. */
 export function buildResolver(setup: Setup): Resolver {
   const account = new Map<string, Account>();
-  setup.accounts.filter(a => a.active).forEach((a) => account.set(a.dotcareCode, a));
+  setup.accounts.filter(a => a.active && a.dotcareCode).forEach((a) => account.set(a.dotcareCode, a));
   const bu = new Map<string, string>();
   setup.buMappings.filter((m) => m.active).forEach((m) => bu.set(m.dotcareCode, m.businessUnitId));
   const dept = new Map<string, DepartmentMapping>();
@@ -62,7 +62,7 @@ export function buildResolver(setup: Setup): Resolver {
 /** Every Dotcare code held in Setup, with the record it maps to. */
 export function codeRegistry(setup: Setup, names: { bu: (id: string) => string }): CodeOwner[] {
   const out: CodeOwner[] = [];
-  setup.accounts.forEach((a) => out.push({ type: "Account", code: a.dotcareCode, recordId: a.id, target: `Account ${a.name}`, active: a.active }));
+  setup.accounts.filter((a) => a.dotcareCode).forEach((a) => out.push({ type: "Account", code: a.dotcareCode, recordId: a.id, target: `Account ${a.name}`, active: a.active }));
   setup.buMappings.forEach((m) => out.push({ type: "Business unit", code: m.dotcareCode, recordId: m.id, target: `BU ${names.bu(m.businessUnitId)}`, active: m.active }));
   setup.departmentMappings.forEach((m) =>
     out.push({ type: "Department", code: m.dotcareCode, recordId: m.id, target: `Department ${m.name} · ${GROUP_LABEL[m.limitGroup]}`, active: m.active }),

@@ -181,7 +181,7 @@ export function RuleForm({ rec, preset, onClose }: { rec?: LimitRule; preset?: {
       {(v) => <>
         <Select label="Account" value={f.accountId} onChange={(x) => setF({ ...f, accountId: x })} options={s.accounts.map((a) => [a.id, a.name] as [string, string])} {...v.f("account")} />
         <Select label="Business unit" value={f.buId} onChange={(x) => setF({ ...f, buId: x })} options={[["All", c.live ? "All business units (ALL)" : "All business units"] as [string, string]].concat((c.live ? c.data.units : c.data.bus).map((b) => [b.id, b.name] as [string, string]))}
-          hint={c.live ? (f.buId === "All" ? "ALL applies to any business unit." : "The SQL source has no business unit, so a rule for one business unit does not match any row yet.") : "ALL applies to any business unit and cannot overlap a rule for one business unit."} onBlur={() => v.touch("bu")} />
+          hint={c.live ? (f.buId === "All" ? "ALL applies to any business unit." : "A rule for one business unit judges the snapshot rows of that unit.") : "ALL applies to any business unit and cannot overlap a rule for one business unit."} onBlur={() => v.touch("bu")} />
         <Field wide label="Limit group"><div className="checks" role="radiogroup" aria-label="Limit group">{LIMIT_GROUPS.map((g) => <label key={g} className="check"><input type="radio" name="limit-group" checked={f.group === g} onChange={() => { v.touch("group"); setF({ ...f, group: g }); }} />{g === "OPD_ER" ? "OPD & ER (one shared limit, per unique patient)" : `${GROUP_LABEL[g]} (own limit, per patient-night)`}</label>)}</div></Field>
         <NumberInput label="Limit per patient or night (SAR)" hint={GROUP_UNIT[f.group] === "night" ? `Per ${GROUP_LABEL[f.group]} patient-night` : "Per unique patient across OPD and ER"} value={f.limit} step={0.01} onChange={(x) => setF({ ...f, limit: asNum(x) })} {...v.f("limit")} />
         <NumberInput label="Patients or nights needed for a status" hint="Below this, the status shows Not enough data." value={f.min} onChange={(x) => setF({ ...f, min: asNum(x) })} {...v.f("min")} />
@@ -215,7 +215,7 @@ export function ThresholdForm({ rec, onClose }: { rec?: LimitRule; onClose: () =
 
 export function TypeForm({ rec, onClose }: { rec?: ActionType; onClose: () => void }) {
   const c = useData();
-  const scopeFields: ScopeField[] = c.live ? ["spec", "dx", "doc"] : ["spec", "dx", "doc", "svc"];
+  const scopeFields: ScopeField[] = ["spec", "dx", "doc", "svc"];
   const [f, setF] = useState<ActionType>(rec || { id: nextId(c.data.setup.actionTypes, "AT-"), name: "", owner: TEAMS[0], scope: ["spec"], direction: "Both", dueDays: 3, segment: false, active: true });
   return (
     <SetupForm title={rec ? "Edit action type" : "Add action type"} table="Action type" record={f.name || "New type"} labels={{ name: "Name", owner: "Owner team", scope: "Scope fields", direction: "Direction", dueDays: "Default due days", active: "Active" }} old={rec} next={f} onClose={onClose}
@@ -226,7 +226,7 @@ export function TypeForm({ rec, onClose }: { rec?: ActionType; onClose: () => vo
         <Select label="Direction allowed" value={f.direction} onChange={(x) => setF({ ...f, direction: x as ActionType["direction"] })} options={["Both", "Increase", "Decrease"]} />
         <NumberInput label="Default due days" value={f.dueDays} onChange={(x) => setF({ ...f, dueDays: asNum(x) })} {...v.f("dueDays")} />
         <Select label="Active" value={yn(f.active)} onChange={(x) => setF({ ...f, active: x === "Yes" })} options={["Yes", "No"]} />
-        <Field wide label="Scope fields allowed"><div className="checks">{scopeFields.map((k) => <label key={k} className="check"><input type="checkbox" checked={f.scope.includes(k)} onChange={(e) => setF({ ...f, scope: scopeFields.filter((q) => (q === k ? e.target.checked : f.scope.includes(q))) })} />{FIELD[k]}</label>)}</div>{c.live && <span className="note">Service is not offered: Dataverse keeps specialty, diagnosis and doctor only.</span>}</Field>
+        <Field wide label="Scope fields allowed"><div className="checks">{scopeFields.map((k) => <label key={k} className="check"><input type="checkbox" checked={f.scope.includes(k)} onChange={(e) => setF({ ...f, scope: scopeFields.filter((q) => (q === k ? e.target.checked : f.scope.includes(q))) })} />{FIELD[k]}</label>)}</div></Field>
       </>}
     </SetupForm>
   );

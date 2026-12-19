@@ -175,15 +175,18 @@
             "Account",
             "Specialty",
             "Doctor",
-            "Diagnosis"
+            "Diagnosis",
+            "Service"
           ],
           "x-ms-enum-values": [
             100000000,
             100000001,
             100000002,
-            100000003
+            100000003,
+            100000004
           ],
           "Color": [
+            null,
             null,
             null,
             null,

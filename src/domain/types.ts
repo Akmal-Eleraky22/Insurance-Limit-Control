@@ -359,6 +359,11 @@ export interface SnapshotSummaryRow {
   uniquePatients: number;
   /** When the row was loaded; the latest copy wins if a DataDate was loaded twice. */
   createdOn: string;
+  /** Business Unit lookup (the id of the Dataverse business unit). Empty on rows loaded before the column was filled. */
+  buId?: string;
+  /** Account Name lookup: the name of the account it points to, and its row id. Used when Contractor Name is empty. */
+  accountName?: string;
+  accountRef?: string;
 }
 
 /** One row of Charge Per Unique Patient Details. UniquePatient is distinct only within this row's grain. */
@@ -375,6 +380,10 @@ export interface SnapshotDetailRow {
   charge: number;
   uniquePatients: number;
   createdOn: string;
+  /** Same as on the summary rows. */
+  buId?: string;
+  accountName?: string;
+  accountRef?: string;
 }
 
 export interface DotcareFeed {

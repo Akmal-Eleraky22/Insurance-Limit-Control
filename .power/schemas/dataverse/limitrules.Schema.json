@@ -85,8 +85,7 @@
           "title": "Account",
           "x-ms-dataverse-attribute": "ilc_account",
           "x-ms-dataverse-type": "LookupType",
-          "x-ms-schema-name": "ilc_Account",
-          "required": true
+          "x-ms-schema-name": "ilc_Account"
         },
         "ilc_accountname": {
           "type": "string",
@@ -95,16 +94,7 @@
           "x-ms-dataverse-type": "StringType",
           "x-ms-schema-name": "ilc_AccountName",
           "x-ms-read-only": true,
-          "maxLength": 160
-        },
-        "ilc_accountyominame": {
-          "type": "string",
-          "title": "ilc_accountyominame",
-          "x-ms-dataverse-attribute": "ilc_accountyominame",
-          "x-ms-dataverse-type": "StringType",
-          "x-ms-schema-name": "ilc_AccountYomiName",
-          "x-ms-read-only": true,
-          "maxLength": 160
+          "maxLength": 500
         },
         "ilc_amberatpercent": {
           "type": "string",
@@ -500,7 +490,6 @@
       "required": [
         "createdbyyominame",
         "createdonbehalfbyyominame",
-        "ilc_account",
         "ilc_amberatpercent",
         "ilc_businessunitcode",
         "ilc_effectivefrom",

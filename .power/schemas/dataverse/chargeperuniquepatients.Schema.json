@@ -72,6 +72,38 @@
           "required": true,
           "maxLength": 100
         },
+        "ilc_accountname": {
+          "type": "string",
+          "title": "Account Name",
+          "x-ms-dataverse-attribute": "ilc_accountname",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "ilc_AccountName"
+        },
+        "ilc_accountnamename": {
+          "type": "string",
+          "title": "ilc_accountnamename",
+          "x-ms-dataverse-attribute": "ilc_accountnamename",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_AccountNameName",
+          "x-ms-read-only": true,
+          "maxLength": 500
+        },
+        "ilc_businessunit": {
+          "type": "string",
+          "title": "Business Unit",
+          "x-ms-dataverse-attribute": "ilc_businessunit",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "ilc_BusinessUnit"
+        },
+        "ilc_businessunitname": {
+          "type": "string",
+          "title": "ilc_businessunitname",
+          "x-ms-dataverse-attribute": "ilc_businessunitname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_BusinessUnitName",
+          "x-ms-read-only": true,
+          "maxLength": 160
+        },
         "ilc_charge": {
           "type": "string",
           "title": "Charge",

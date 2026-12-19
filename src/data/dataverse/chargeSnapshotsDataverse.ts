@@ -11,6 +11,12 @@
  * Queries ask for a margin of 12 hours either side and normalizeDataDate() decides the date of each row.
  * The Charge Per Unique Patient column of the summary is ilc_chargeperuniquepatient1 (not read: the app divides
  * charge by patients itself so both tables are treated the same way).
+ *
+ * Both tables also have two lookups, filled by the newer loads:
+ *   ilc_businessunit   the Business Unit table (read as _ilc_businessunit_value: the unit's id, the same id the app uses elsewhere)
+ *   ilc_accountname    "Account Name": read as _ilc_accountname_value (its row id) and, when the service returns it with the row,
+ *                      ilc_accountnamename (its name). The name is not put in $select: a lookup's name column is not a real column.
+ * Contractor Name (text) stays; newer loads may leave it empty, then the account comes from the Account Name lookup.
  */
 import { Ilc_chargeperuniquepatientdetailsesService } from "../../generated/services/Ilc_chargeperuniquepatientdetailsesService";
 import { Ilc_chargeperuniquepatientsService } from "../../generated/services/Ilc_chargeperuniquepatientsService";
@@ -47,21 +53,21 @@ export class DataverseChargeSnapshotRepository implements ChargeSnapshotReposito
 
   async loadSummary(from: string, to: string): Promise<SnapshotSummaryRow[]> {
     const rows = await readAll("Charge Per Unique Patient", (o) => Ilc_chargeperuniquepatientsService.getAll(o), {
-      select: ["ilc_chargeperuniquepatientid", "ilc_datadate", "ilc_contractorname", "ilc_department", "ilc_charge", "ilc_uniquepatient", "createdon"],
+      select: ["ilc_chargeperuniquepatientid", "ilc_datadate", "ilc_contractorname", "ilc_department", "ilc_charge", "ilc_uniquepatient", "createdon", "_ilc_businessunit_value", "_ilc_accountname_value"],
       filter: dateFilter(from, to),
     });
     const out: SnapshotSummaryRow[] = [];
     rows.forEach((r) => {
       const dataDate = normalizeDataDate(r.ilc_datadate);
       if (!dataDate || dataDate < from || dataDate > to) return;
-      out.push({ id: r.ilc_chargeperuniquepatientid, dataDate, contractor: text(r.ilc_contractorname), department: text(r.ilc_department), charge: num(r.ilc_charge), uniquePatients: num(r.ilc_uniquepatient), createdOn: text(r.createdon) });
+      out.push({ id: r.ilc_chargeperuniquepatientid, dataDate, contractor: text(r.ilc_contractorname), department: text(r.ilc_department), charge: num(r.ilc_charge), uniquePatients: num(r.ilc_uniquepatient), createdOn: text(r.createdon), buId: text(r._ilc_businessunit_value), accountName: text(r.ilc_accountnamename), accountRef: text(r._ilc_accountname_value) });
     });
     return out;
   }
 
   async loadDetails(dataDate: string): Promise<SnapshotDetailRow[]> {
     const rows = await readAll("Charge Per Unique Patient Details", (o) => Ilc_chargeperuniquepatientdetailsesService.getAll(o), {
-      select: ["ilc_chargeperuniquepatientdetailsid", "ilc_datadate", "ilc_contractorname", "ilc_medicaldepartment", "ilc_specialty", "ilc_doctorkey", "ilc_doctorname", "ilc_serviceid", "ilc_servicename", "ilc_charge", "ilc_uniquepatient", "createdon"],
+      select: ["ilc_chargeperuniquepatientdetailsid", "ilc_datadate", "ilc_contractorname", "ilc_medicaldepartment", "ilc_specialty", "ilc_doctorkey", "ilc_doctorname", "ilc_serviceid", "ilc_servicename", "ilc_charge", "ilc_uniquepatient", "createdon", "_ilc_businessunit_value", "_ilc_accountname_value"],
       filter: dateFilter(dataDate, dataDate),
     });
     const out: SnapshotDetailRow[] = [];
@@ -73,6 +79,7 @@ export class DataverseChargeSnapshotRepository implements ChargeSnapshotReposito
         specialty: text(r.ilc_specialty), doctorKey: r.ilc_doctorkey == null ? "" : String(r.ilc_doctorkey), doctorName: text(r.ilc_doctorname),
         serviceId: r.ilc_serviceid == null ? "" : String(r.ilc_serviceid), serviceName: text(r.ilc_servicename),
         charge: num(r.ilc_charge), uniquePatients: num(r.ilc_uniquepatient), createdOn: text(r.createdon),
+        buId: text(r._ilc_businessunit_value), accountName: text(r.ilc_accountnamename), accountRef: text(r._ilc_accountname_value),
       });
     });
     return out;

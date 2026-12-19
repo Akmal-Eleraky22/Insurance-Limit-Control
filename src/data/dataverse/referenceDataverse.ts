@@ -8,8 +8,8 @@
  *
  * People: the enabled systemusers (peopleDataverse.ts), when the setup is live (their ids are what a subscription's
  * recipients point at). Otherwise the mock directory is used, because the other data sets have their own mock people.
- * Business units and people are switched on separately: the live "SQL snapshots" data set has no business unit (one
- * pseudo unit), so it reads the people but not the Business Unit table.
+ * Business units and people are switched on separately. The SQL snapshot rows carry a Business Unit lookup (the Business Unit
+ * table), so the app needs that table's units to name them; rows with no unit fall under the pseudo unit "All hospitals".
  *
  * There is no Department table (17 Dec data model): source department codes map straight to a limit group in
  * SetupRepository.departmentMappings.

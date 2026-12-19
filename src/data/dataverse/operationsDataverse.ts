@@ -70,7 +70,7 @@ export class DataverseOperationsRepository implements OperationsRepository {
     const [dailyRows, alertRows, actionRows, logRows] = await Promise.all([
       readAll("Daily results", (o) => Ilc_dailystatusesService.getAll(o), { select: ["ilc_dailystatusid", "_ilc_limitruleid_value", "ilc_statusdate", "ilc_lastrefresh", "ilc_patientsornights", "ilc_charge", "ilc_limitamount", "ilc_average", "ilc_headroom", "ilc_utilizationpercent", "ilc_loss", "ilc_statustodayst", "ilc_statusexpected", "ilc_expectedpatientsornightsatmonthend", "ilc_expectedcharge", "ilc_isrushday"], filter: "statecode eq 0" }),
       readAll("Alerts", (o) => Ilc_alertsService.getAll(o), { select: ["ilc_alertid", "ilc_alertname", "_ilc_dailystatusid_value", "_ilc_alertsubscriptionid_value", "ilc_alertdate", "ilc_severity", "ilc_triggertext", "_ilc_ackby_value", "ilc_ackon"], filter: "statecode eq 0" }),
-      readAll("Actions", (o) => Ilc_actionsService.getAll(o), { select: ["ilc_actionid", "ilc_actionname", "_ilc_limitruleid_value", "_ilc_actiontypeid_value", "_ilc_alertid_value", "ilc_specialtyid", "ilc_doctorid", "ilc_diagnosiscode", "ilc_direction", "ilc_ownerteam", "_ilc_assignedto_value", "ilc_duedate", "ilc_status", "ilc_outcome", "ilc_averagebefore", "createdon", "_createdby_value"], filter: "statecode eq 0" }),
+      readAll("Actions", (o) => Ilc_actionsService.getAll(o), { select: ["ilc_actionid", "ilc_actionname", "_ilc_limitruleid_value", "_ilc_actiontypeid_value", "_ilc_alertid_value", "ilc_specialtyid", "ilc_doctorid", "ilc_diagnosiscode", "ilc_servicecode", "ilc_direction", "ilc_ownerteam", "_ilc_assignedto_value", "ilc_duedate", "ilc_status", "ilc_outcome", "ilc_averagebefore", "createdon", "_createdby_value"], filter: "statecode eq 0" }),
       readAll("Activity log", (o) => Ilc_changelogsService.getAll(o), { select: ["ilc_changelogid", "ilc_tablename", "ilc_recordid", "ilc_fieldname", "ilc_oldvalue", "ilc_newvalue", "_ilc_changedby_value", "ilc_changedon", "ilc_eventtype", "ilc_note", "createdon"], orderBy: ["createdon desc"], top: 3000 }),
     ]);
     const names = await this.userNames([...alertRows.map((r) => r._ilc_ackby_value), ...actionRows.flatMap((r) => [r._ilc_assignedto_value, r._createdby_value]), ...logRows.map((r) => r._ilc_changedby_value)]);
@@ -119,6 +119,7 @@ export class DataverseOperationsRepository implements OperationsRepository {
       if (text(r.ilc_specialtyid).trim()) scope.spec = text(r.ilc_specialtyid).trim();
       if (text(r.ilc_doctorid).trim()) scope.doc = text(r.ilc_doctorid).trim();
       if (text(r.ilc_diagnosiscode).trim()) scope.dx = text(r.ilc_diagnosiscode).trim();
+      if (text(r.ilc_servicecode).trim()) scope.svc = text(r.ilc_servicecode).trim();
       actions.push({
         id: this.actionIds.show(r.ilc_actionid, r.ilc_actionname), ruleId: rule.id, alertId: r._ilc_alertid_value ? this.alertIds.show(r._ilc_alertid_value) : null,
         accountId: rule.accountId, buId: rule.buId, group: rule.group, type: type.name, owner: ACTION_OWNER.value(r.ilc_ownerteam) ?? type.owner, scope,
@@ -171,7 +172,7 @@ export class DataverseOperationsRepository implements OperationsRepository {
     const fields = asBase<Ilc_actionsBase>({
       "ilc_LimitRuleID@odata.bind": bind("ilc_limitrules", ruleGuid), "ilc_ActionTypeID@odata.bind": bind("ilc_actiontypes", type.id),
       "ilc_AlertID@odata.bind": alertGuid ? bind("ilc_alerts", alertGuid) : null, "ilc_AssignedTo@odata.bind": assigned ? bind("systemusers", assigned) : null,
-      ilc_specialtyid: a.scope.spec ?? null, ilc_doctorid: a.scope.doc ?? null, ilc_diagnosiscode: a.scope.dx ?? null,
+      ilc_specialtyid: a.scope.spec ?? null, ilc_doctorid: a.scope.doc ?? null, ilc_diagnosiscode: a.scope.dx ?? null, ilc_servicecode: a.scope.svc ?? null,
       ilc_direction: ACTION_DIRECTION.code(a.direction === "" ? "Either" : a.direction), ilc_ownerteam: ACTION_OWNER.code(a.owner), ilc_duedate: a.due,
       ilc_status: ACTION_STATUS.code(a.status), ilc_outcome: a.note ? trunc(a.note, 4000) : null, ilc_averagebefore: a.before,
     });
@@ -179,7 +180,7 @@ export class DataverseOperationsRepository implements OperationsRepository {
     if (guid) { must("Action", await Ilc_actionsService.update(guid, fields)); return undefined; }
     // A new row: lookups that are empty are simply not sent.
     const create = { ...fields } as Record<string, unknown>;
-    ["ilc_AlertID@odata.bind", "ilc_AssignedTo@odata.bind", "ilc_specialtyid", "ilc_doctorid", "ilc_diagnosiscode", "ilc_outcome", "ilc_averagebefore"].forEach((k) => { if (create[k] == null) delete create[k]; });
+    ["ilc_AlertID@odata.bind", "ilc_AssignedTo@odata.bind", "ilc_specialtyid", "ilc_doctorid", "ilc_diagnosiscode", "ilc_servicecode", "ilc_outcome", "ilc_averagebefore"].forEach((k) => { if (create[k] == null) delete create[k]; });
     const made = must("Action", await Ilc_actionsService.create(create as unknown as Ilc_actionsBase));
     // The number is given by Dataverse when the row is created: take it from the answer, or read it back.
     let name = text(made.ilc_actionname);

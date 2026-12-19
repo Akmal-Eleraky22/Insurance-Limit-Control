@@ -7,6 +7,7 @@
 export * as AccountsModel from './models/AccountsModel';
 export * as BusinessunitsModel from './models/BusinessunitsModel';
 export * as CommonModels from './models/CommonModels';
+export * as Cr301_accountsModel from './models/Cr301_accountsModel';
 export * as Ilc_actionsModel from './models/Ilc_actionsModel';
 export * as Ilc_actiontypesModel from './models/Ilc_actiontypesModel';
 export * as Ilc_alertsModel from './models/Ilc_alertsModel';
@@ -25,6 +26,7 @@ export * as TeamsModel from './models/TeamsModel';
 // Services
 export * from './services/AccountsService';
 export * from './services/BusinessunitsService';
+export * from './services/Cr301_accountsService';
 export * from './services/Ilc_actionsService';
 export * from './services/Ilc_actiontypesService';
 export * from './services/Ilc_alertsService';

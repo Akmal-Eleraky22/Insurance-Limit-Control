@@ -14,16 +14,20 @@
  *     difference evenly, so the month-to-date total on every snapshot day is exactly the SQL figure.
  *   - If a DataDate was loaded more than once, the copy loaded last wins.
  *   - Contractor and department values are matched exactly through the mapping in Setup (account code, department code).
- *     Values that match nothing are listed in the unmapped check and left out.
- *   - The source has no business unit: its figures belong to one pseudo business unit, SOURCE_BU, and are judged
- *     against "All business units" rules.
+ *     Values that match nothing are listed in the unmapped check and left out. When a load leaves Contractor Name empty,
+ *     the account is the Account Name lookup, matched by its name (any letter case) to the account's Dotcare code or name.
+ *   - Rows that carry a Business Unit are counted for that unit (and judged by that unit's rule, or an "All" rule).
+ *     "All hospitals" (SOURCE_BU) is the units added together: on each day the latest snapshot of every unit, so a unit
+ *     that was not loaded on a day keeps its last figures. A patient seen in two units counts once in each, so the
+ *     total can count that patient twice. Rows without a unit (older loads) count only in "All hospitals", and only
+ *     until the first load that has a unit.
  *   - INP and ICU need patient-nights, which the source does not provide: such rows are reported, never counted as patients.
  *   - Detail rows are summed for charge only. Patients, average and status are exact only for a single detail row.
  */
 import { DIM, iso, isoToDay } from "../calendar";
 import { GROUP_UNIT } from "../constants";
-import type { BusinessUnit, LimitGroup, Scope, ScopeField, Setup, SnapshotDetailRow, SnapshotSummaryRow } from "../types";
-import { buildResolver, type UnmappedCode } from "./mapping";
+import type { Account, BusinessUnit, LimitGroup, Scope, ScopeField, Setup, SnapshotDetailRow, SnapshotSummaryRow } from "../types";
+import { buildResolver, type Resolver, type UnmappedCode } from "./mapping";
 import { ruleKey, type ReadModel, type RuleIndex, type VT } from "./readModel";
 
 /** The source has no business-unit column, so its figures belong to this pseudo business unit. */
@@ -44,6 +48,30 @@ export function normalizeDataDate(v: string | null | undefined): string | null {
   const t = Date.parse(v);
   if (Number.isNaN(t)) return null;
   return new Date(t + 12 * 3600e3).toISOString().slice(0, 10);
+}
+
+/** What names the account on a row: the Contractor text, else the Account Name lookup (its name, or its record id). */
+type AccountValue = { contractor: string; accountName?: string; accountRef?: string };
+export const accountKey = (row: AccountValue) => row.contractor || row.accountName || row.accountRef || "";
+/** How an account value is shown in the unmapped list ("(empty)" when the row names no account). */
+export const accountLabel = (row: AccountValue) => row.contractor || row.accountName || (row.accountRef ? `Account ${row.accountRef.slice(0, 8)}` : "(empty)");
+
+/**
+ * The account of a snapshot row, first match wins:
+ *   1. the Account Name lookup (the id of the account record);
+ *   2. the Contractor text, matched exactly to the Dotcare code, then to the code or the name ignoring letter case;
+ *   3. the name the Account Name lookup shows, ignoring letter case.
+ */
+export function accountResolver(setup: Setup, r: Resolver = buildResolver(setup)) {
+  const active = setup.accounts.filter((a) => a.active);
+  const byId = new Map(active.map((a) => [a.id, a] as const));
+  const byName = new Map<string, Account>();
+  active.forEach((a) => { if (a.name.trim()) byName.set(a.name.trim().toLowerCase(), a); });
+  active.forEach((a) => { if (a.dotcareCode.trim()) byName.set(a.dotcareCode.trim().toLowerCase(), a); });
+  return (row: AccountValue): Account | undefined =>
+    (row.accountRef ? byId.get(row.accountRef) : undefined)
+    ?? (row.contractor ? r.account.get(row.contractor) ?? byName.get(row.contractor.trim().toLowerCase()) : undefined)
+    ?? (row.accountName?.trim() ? byName.get(row.accountName.trim().toLowerCase()) : undefined);
 }
 
 const inMonth = (d: string) => d >= iso(1) && d <= iso(DIM);
@@ -69,6 +97,8 @@ export interface SnapshotInfo {
   /** Latest day with a snapshot (the newest month-to-date position). 0 when there is none. */
   maxDay: number;
   summaryRows: number;
+  /** Business units (ids) that have summary rows in the month. Empty while no row carries a unit. */
+  buIds: string[];
   /** Older copies of a DataDate that were loaded more than once and ignored. */
   duplicates: number;
   /** Rows for limit groups counted per patient-night: the source has no patient-nights, so they are not used. */
@@ -79,6 +109,31 @@ export interface SnapshotInfo {
 }
 
 interface Point { N: number; C: number }
+
+/** The snapshots of one account, limit group and business unit ("" = rows that have no unit), by day. */
+interface Entry { accountId: string; group: LimitGroup; bu: string; byDay: Map<number, Point>; depts: Map<number, Set<string>> }
+
+/**
+ * "All hospitals" for one account and limit group: on each snapshot day, the latest snapshot of every business unit on
+ * or before that day, added together. Rows without a unit count only before the first day that has a unit row.
+ */
+function allUnits(entries: Entry[]): Map<number, Point> {
+  const days = [...new Set(entries.flatMap((e) => [...e.byDay.keys()]))].sort((a, b) => a - b);
+  const firstUnitDay = Math.min(...entries.filter((e) => e.bu).flatMap((e) => [...e.byDay.keys()]), Infinity);
+  const out = new Map<number, Point>();
+  days.forEach((d) => {
+    const sum: Point = { N: 0, C: 0 };
+    entries.forEach((e) => {
+      if (!e.bu && d >= firstUnitDay) return;
+      let last = 0;
+      e.byDay.forEach((_, k) => { if (k <= d && k > last) last = k; });
+      const p = last ? e.byDay.get(last) : undefined;
+      if (p) { sum.N += p.N; sum.C += p.C; }
+    });
+    out.set(d, sum);
+  });
+  return out;
+}
 
 /** Add an unmapped value to a list of codes (one entry per code type and value). */
 function noteUnmapped(by: Map<string, UnmappedCode>, codeType: UnmappedCode["codeType"], code: string, day: number, charge: number, context: string) {
@@ -112,18 +167,18 @@ function seriesFromPoints(points: Map<number, Point>): { newN: number[]; charge:
 
 /** Build the read model from the summary snapshots of the month. */
 export function buildSnapshotModel(summary: SnapshotSummaryRow[], setup: Setup, sourceBuId = SOURCE_BU.id): { model: ReadModel; info: SnapshotInfo } {
-  const r = buildResolver(setup);
+  const r = buildResolver(setup), accountOf = accountResolver(setup, r);
   const month = summary.filter((s) => inMonth(s.dataDate));
-  const { kept, duplicates } = dedupe(month, (s) => `${s.dataDate}|${s.contractor}|${s.department}`);
+  const { kept, duplicates } = dedupe(month, (s) => `${s.dataDate}|${s.buId || ""}|${accountKey(s)}|${s.department}`);
   const unmapped = new Map<string, UnmappedCode>();
   const unsupported = new Map<string, { department: string; group: LimitGroup; rows: number }>();
-  const points = new Map<string, { accountId: string; group: LimitGroup; byDay: Map<number, Point>; depts: Map<number, Set<string>> }>();
+  const points = new Map<string, Entry>();
   const dates = new Set<string>();
   kept.forEach((s) => {
     const day = isoToDay(s.dataDate);
     dates.add(s.dataDate);
-    const acct = r.account.get(s.contractor), dm = r.dept.get(s.department);
-    if (!acct) noteUnmapped(unmapped, "Account", s.contractor, day, s.charge, `Contractor in Charge Per Unique Patient · department ${s.department}`);
+    const acct = accountOf(s), dm = r.dept.get(s.department);
+    if (!acct) noteUnmapped(unmapped, "Account", accountLabel(s), day, s.charge, `Contractor or Account Name in Charge Per Unique Patient · department ${s.department}`);
     if (!dm) noteUnmapped(unmapped, "Department", s.department, day, s.charge, `Department in Charge Per Unique Patient · contractor ${s.contractor}`);
     if (!acct || !dm) return;
     const group = dm.limitGroup;
@@ -133,8 +188,9 @@ export function buildSnapshotModel(summary: SnapshotSummaryRow[], setup: Setup, 
       unsupported.set(s.department, u);
       return;
     }
-    const k = ruleKey(acct.id, sourceBuId, group);
-    const e = points.get(k) || { accountId: acct.id, group, byDay: new Map(), depts: new Map() };
+    const bu = s.buId || "";
+    const k = `${acct.id}|${group}|${bu}`;
+    const e = points.get(k) || { accountId: acct.id, group, bu, byDay: new Map(), depts: new Map() };
     const p = e.byDay.get(day) || { N: 0, C: 0 };
     p.N += s.uniquePatients;
     p.C += s.charge;
@@ -147,14 +203,25 @@ export function buildSnapshotModel(summary: SnapshotSummaryRow[], setup: Setup, 
   const idx = new Map<string, RuleIndex>();
   const merged: string[] = [];
   const zero = () => new Array(DIM + 1).fill(0);
-  points.forEach((e, k) => {
-    const { newN, charge } = seriesFromPoints(e.byDay);
-    e.depts.forEach((ds) => { if (ds.size > 1) merged.push(`${[...ds].join(" + ")} (${e.group})`); });
+  const put = (k: string, accountId: string, group: LimitGroup, buId: string, byDay: Map<number, Point>) => {
+    const { newN, charge } = seriesFromPoints(byDay);
     idx.set(k, {
-      key: k, accountId: e.accountId, buId: sourceBuId, group: e.group, closed: false, lines: [], first: {},
+      key: k, accountId, buId, group, closed: false, lines: [], first: {},
       newN, dayN: newN.map((n) => Math.max(0, n)), charge, newC: charge.slice(), retC: zero(),
       newNB: newN.slice(), newCB: charge.slice(), retCB: zero(), nights: [],
     });
+  };
+  // One series for each business unit that has rows, and one for "All hospitals" (the units added together).
+  const byAccountGroup = new Map<string, Entry[]>();
+  points.forEach((e) => {
+    e.depts.forEach((ds) => { if (ds.size > 1) merged.push(`${[...ds].join(" + ")} (${e.group})`); });
+    const k = e.accountId + "|" + e.group;
+    byAccountGroup.set(k, (byAccountGroup.get(k) || []).concat(e));
+  });
+  byAccountGroup.forEach((es) => {
+    const { accountId, group } = es[0];
+    es.forEach((e) => { if (e.bu) put(ruleKey(accountId, e.bu, group), accountId, group, e.bu, e.byDay); });
+    put(ruleKey(accountId, sourceBuId, group), accountId, group, sourceBuId, allUnits(es));
   });
   const sortedDates = [...dates].sort();
   const snapshotDays = sortedDates.map(isoToDay);
@@ -166,7 +233,7 @@ export function buildSnapshotModel(summary: SnapshotSummaryRow[], setup: Setup, 
     },
     info: {
       dates: sortedDates, snapshotDays, maxDay: snapshotDays.length ? snapshotDays[snapshotDays.length - 1] : 0,
-      summaryRows: kept.length, duplicates, unsupported: [...unsupported.values()], merged: [...new Set(merged)],
+      summaryRows: kept.length, buIds: [...new Set(kept.map((s) => s.buId || "").filter(Boolean))], duplicates, unsupported: [...unsupported.values()], merged: [...new Set(merged)],
       unmapped: [...unmapped.values()],
     },
   };
@@ -198,6 +265,8 @@ export interface DetailLine {
   charge: number;
   /** Distinct patients within this row only. */
   n: number;
+  /** Business unit id of the row ("" when the load had none). */
+  bu: string;
 }
 
 /** "ER" in the source's medical department is the ER part of OPD & ER; every other mapped value is outpatient. */
@@ -214,9 +283,10 @@ export const LOAD_GAP_MINUTES = 60;
  * are created hours after the earlier copy. Rows are grouped into loads by created-on time (a new load starts after a
  * gap of more than LOAD_GAP_MINUTES) and only the newest load is kept.
  */
-export function latestLoad<T extends { dataDate: string; contractor: string; createdOn: string }>(rows: T[]): { kept: T[]; duplicates: number } {
+export function latestLoad<T extends { dataDate: string; contractor: string; createdOn: string; buId?: string; accountName?: string; accountRef?: string }>(rows: T[]): { kept: T[]; duplicates: number } {
   const by = new Map<string, T[]>();
-  rows.forEach((d) => { const k = d.dataDate + "|" + d.contractor; by.set(k, (by.get(k) || []).concat(d)); });
+  // A load is one DataDate of one business unit and account (a unit's load must not replace another unit's).
+  rows.forEach((d) => { const k = d.dataDate + "|" + (d.buId || "") + "|" + accountKey(d); by.set(k, (by.get(k) || []).concat(d)); });
   const kept: T[] = [];
   by.forEach((rs) => {
     const t = (d: T) => Date.parse(d.createdOn) || 0;
@@ -236,25 +306,25 @@ export const roundingTolerance = (detailRows: number) => Math.max(1, detailRows 
 
 /** Resolve one DataDate's detail rows through the mapping. Also returns display names for doctor and service values. */
 export function resolveDetails(rows: SnapshotDetailRow[], setup: Setup): { lines: DetailLine[]; unmapped: UnmappedCode[]; names: [string, string][]; duplicates: number } {
-  const r = buildResolver(setup);
+  const r = buildResolver(setup), accountOf = accountResolver(setup, r);
   const { kept, duplicates } = latestLoad(rows);
   const unmapped = new Map<string, UnmappedCode>();
   const names = new Map<string, string>();
   const lines: DetailLine[] = [];
   kept.forEach((d) => {
     const day = isoToDay(d.dataDate);
-    const acct = r.account.get(d.contractor), dm = r.dept.get(d.medicalDepartment);
-    if (!acct) noteUnmapped(unmapped, "Account", d.contractor, day, d.charge, "Contractor in Charge Per Unique Patient Details");
+    const acct = accountOf(d), dm = r.dept.get(d.medicalDepartment);
+    if (!acct) noteUnmapped(unmapped, "Account", accountLabel(d), day, d.charge, "Contractor or Account Name in Charge Per Unique Patient Details");
     if (!dm) noteUnmapped(unmapped, "Department", d.medicalDepartment, day, d.charge, `Medical department in Charge Per Unique Patient Details · contractor ${d.contractor}`);
     if (!acct || !dm || GROUP_UNIT[dm.limitGroup] === "night") return;
     const doc = d.doctorKey ? doctorValue(d.doctorKey) : "", svc = d.serviceId ? serviceValue(d.serviceId) : "";
     if (doc) names.set(doc, d.doctorName || doc);
     if (svc) names.set(svc, d.serviceName || svc);
-    lines.push({ id: d.id, accountId: acct.id, group: dm.limitGroup, vt: vtOfMedicalDepartment(d.medicalDepartment), medicalDepartment: d.medicalDepartment, spec: d.specialty || "", doc, svc, charge: d.charge, n: d.uniquePatients });
+    lines.push({ id: d.id, accountId: acct.id, group: dm.limitGroup, vt: vtOfMedicalDepartment(d.medicalDepartment), medicalDepartment: d.medicalDepartment, spec: d.specialty || "", doc, svc, charge: d.charge, n: d.uniquePatients, bu: d.buId || "" });
   });
   // Charge of each unmapped value is the sum over its rows (the details hold many rows per value).
   unmapped.forEach((u) => {
-    u.charge = kept.filter((d) => (u.codeType === "Account" ? d.contractor : d.medicalDepartment) === u.code).reduce((a, d) => a + d.charge, 0);
+    u.charge = kept.filter((d) => (u.codeType === "Account" ? accountLabel(d) : d.medicalDepartment) === u.code).reduce((a, d) => a + d.charge, 0);
   });
   return { lines, unmapped: [...unmapped.values()], names: [...names.entries()], duplicates };
 }

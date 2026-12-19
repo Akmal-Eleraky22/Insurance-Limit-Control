@@ -148,7 +148,7 @@ function ContextBar() {
         ? <div className="refresh" data-source-note>SQL snapshot{c.snapKind === "test" ? " (test copy)" : ""}<b>{c.snap?.snapshotDays.includes(c.asof) ? `DataDate ${fmtDay(c.asof)}` : `No snapshot on ${fmtDay(c.asof)}`}</b></div>
         : <div className="refresh">Last data refresh<b>{fmtDay(c.asof)}, 23:00</b></div>}
     </div>
-    {c.noUnitData(shownBu) && <div className="banner" data-no-unit-data style={{ marginBottom: 12 }}><Icon name="info" size={17} /><span><b>The SQL source has no business unit.</b> There are no figures for {c.names.bu(shownBu)} yet. Choose All hospitals to see them.</span></div>}
+    {c.noUnitData(shownBu) && <div className="banner" data-no-unit-data style={{ marginBottom: 12 }}><Icon name="info" size={17} /><span><b>No figures for {c.names.bu(shownBu)} yet.</b> The SQL snapshots have no rows for this business unit. Choose All hospitals for the total, or a unit that has figures.</span></div>}
     </>
   );
 }

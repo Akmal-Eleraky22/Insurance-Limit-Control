@@ -8,7 +8,7 @@
  *
  * Generated labels have no spaces ("Overlimit", "Inprogress"); the words people see come from src/domain/constants.ts.
  */
-import { Accountsstatecode } from "../../generated/models/AccountsModel";
+import { Cr301_accountsstatecode } from "../../generated/models/Cr301_accountsModel";
 import { Ilc_actionsilc_direction, Ilc_actionsilc_ownerteam, Ilc_actionsilc_status } from "../../generated/models/Ilc_actionsModel";
 import { Ilc_actiontypesilc_direction, Ilc_actiontypesilc_levels, Ilc_actiontypesilc_ownerteam, Ilc_actiontypesstatecode, Ilc_actiontypesstatuscode } from "../../generated/models/Ilc_actiontypesModel";
 import { Ilc_alertsilc_severity, Ilc_alertsstatecode } from "../../generated/models/Ilc_alertsModel";
@@ -81,8 +81,7 @@ export const SUBSCRIPTION_STATE = activeState(Ilc_alertsubscriptionsstatecode, I
 export const DEPARTMENT_STATE = activeState(Ilc_departmentgroupsstatecode, Ilc_departmentgroupsstatuscode);
 export const ACTION_TYPE_STATE = activeState(Ilc_actiontypesstatecode, Ilc_actiontypesstatuscode);
 /** statecode of the other tables: 0 is the active row (rows are never deactivated by the app). */
-export const ACCOUNT_ACTIVE = codeOf(Accountsstatecode, "Active");
-export const ACCOUNT_INACTIVE = codeOf(Accountsstatecode, "Inactive");
+export const ACCOUNT_ACTIVE = codeOf(Cr301_accountsstatecode, "Active");
 export const ALERT_ACTIVE = codeOf(Ilc_alertsstatecode, "Active");
 
 /* ---------------- Alert type (Alert "Event" and Alert subscription "Send when") ---------------- */
@@ -115,8 +114,8 @@ const TEAMS = { Insurance: "Insuranceteam", "OPD Coordinators": "OPDCoordinators
 export const ACTION_OWNER = bi<typeof Ilc_actionsilc_ownerteam, string>(Ilc_actionsilc_ownerteam, TEAMS, { OPDCoordinators: "OPD Coordinators" });
 export const ACTION_TYPE_OWNER = bi<typeof Ilc_actiontypesilc_ownerteam, string>(Ilc_actiontypesilc_ownerteam, TEAMS, { OPDCoordinators: "OPD Coordinators" });
 
-/** Action type levels: the app's scope fields. Dataverse also has "Account" (always applies, so not stored) and no Service. */
-export const ACTION_LEVEL = bi<typeof Ilc_actiontypesilc_levels, Exclude<ScopeField, "svc">>(Ilc_actiontypesilc_levels, { spec: "Specialty", doc: "Doctor", dx: "Diagnosis" });
+/** Action type levels: the app's scope fields. Dataverse also has "Account" (always applies, so not stored). */
+export const ACTION_LEVEL = bi<typeof Ilc_actiontypesilc_levels, ScopeField>(Ilc_actiontypesilc_levels, { spec: "Specialty", doc: "Doctor", dx: "Diagnosis", svc: "Service" });
 
 /* ---------------- System settings ---------------- */
 export type SettingType = "number" | "percent" | "text";

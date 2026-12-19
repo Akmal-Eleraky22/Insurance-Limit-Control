@@ -68,7 +68,7 @@ export function Overview() {
         <Card title="Needs attention" icon="alert" sub="Over the limit now, close to it, or expected to end over it">
           {!attention.length ? <p className="note">Nothing needs attention in this filter.</p> : (
             <div className="tw"><table className="dt compact"><thead><tr><th>Rule</th><th>Now</th><th>Forecast</th><th className="n">Forecast loss</th></tr></thead>
-              <tbody>{attention.map((x) => <tr key={x.rule!.id}><td><button className="link" onClick={() => open(x)}>{c.names.account(x.accountId)} · {c.names.bu(x.buId)} · {GROUP_LABEL[x.group]}</button></td><td><StatusChip s={x.m!.status} sm /></td><td><StatusChip s={x.m!.projStatus} sm /></td><td className="n">{sar(x.m!.proj?.loss)}</td></tr>)}</tbody></table></div>
+              <tbody>{attention.map((x) => <tr key={x.accountId + "|" + x.buId + "|" + x.group}><td><button className="link" onClick={() => open(x)}>{c.names.account(x.accountId)} · {c.names.bu(x.buId)} · {GROUP_LABEL[x.group]}</button></td><td><StatusChip s={x.m!.status} sm /></td><td><StatusChip s={x.m!.projStatus} sm /></td><td className="n">{sar(x.m!.proj?.loss)}</td></tr>)}</tbody></table></div>
           )}
         </Card>
         <Card title={`Alerts raised on ${fmtDay(c.asof)}`} icon="bell" sub="Warning and Over limit are month to date. Expected types are forecasts.">

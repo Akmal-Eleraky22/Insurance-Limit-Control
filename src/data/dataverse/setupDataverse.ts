@@ -2,7 +2,9 @@
  * Setup from Dataverse (Settings screens): accounts, limit rules, department groups, action types, alert subscriptions
  * and system settings. Read and written through the generated services.
  *
- *   account              Dotcare account code (ilc_dotcareaccountcode). Only accounts that have a code are loaded.
+ *   cr301_account        The Account table (shared with other apps, about 11,900 rows). READ ONLY here. Only the accounts named in
+ *                        src/config/accounts.ts are loaded (Bupa for now). Name = cr301_acccountname, code = cr301_accountcode (may be empty).
+ *                        Rules, subscriptions and the snapshot rows point at it with a lookup, so they are matched by the record id.
  *   ilc_limitrule        one rule per account, business unit (lookup to the business unit table; empty = all business units)
  *                        and limit group. The old text column ilc_businessunitcode is no longer written.
  *   ilc_departmentgroup  source department code -> limit group (the primary column is the code)
@@ -20,17 +22,17 @@
  * the patient reference and the planning assumptions. A row that cannot be used (for example a rule without a limit
  * group) is left out and named in Setup.notes so the screen can say so.
  */
+import { LIVE_ACCOUNT_NAMES } from "../../config/accounts";
 import { isoToDay } from "../../domain/calendar";
 import { summaryTypeAt } from "../../domain/constants";
 import type { Account, ActionType, AlertSubscription, DepartmentMapping, DuplicateCodeAttempt, GeneralSettings, LimitRule, Scope, ScopeField, Setup, ThresholdDefaults } from "../../domain/types";
-import { AccountsService } from "../../generated/services/AccountsService";
+import { Cr301_accountsService } from "../../generated/services/Cr301_accountsService";
 import { Ilc_actiontypesService } from "../../generated/services/Ilc_actiontypesService";
 import { Ilc_alertsubscriptionsService } from "../../generated/services/Ilc_alertsubscriptionsService";
 import { Ilc_subscriptionrecipientsService } from "../../generated/services/Ilc_subscriptionrecipientsService";
 import { Ilc_departmentgroupsService } from "../../generated/services/Ilc_departmentgroupsService";
 import { Ilc_generalsettingsService } from "../../generated/services/Ilc_generalsettingsService";
 import { Ilc_limitrulesService } from "../../generated/services/Ilc_limitrulesService";
-import type { AccountsBase } from "../../generated/models/AccountsModel";
 import type { Ilc_actiontypesBase } from "../../generated/models/Ilc_actiontypesModel";
 import type { Ilc_alertsubscriptionsBase } from "../../generated/models/Ilc_alertsubscriptionsModel";
 import type { Ilc_subscriptionrecipientsBase } from "../../generated/models/Ilc_subscriptionrecipientsModel";
@@ -40,11 +42,15 @@ import type { Ilc_departmentgroupsBase } from "../../generated/models/Ilc_depart
 import type { Ilc_generalsettingsBase } from "../../generated/models/Ilc_generalsettingsModel";
 import type { Ilc_limitrulesBase } from "../../generated/models/Ilc_limitrulesModel";
 import type { SetupCollection, SetupRepository, SetupSingleton } from "../repositories";
-import { ACCOUNT_ACTIVE, ACCOUNT_INACTIVE, ACTION_LEVEL, ACTION_TYPE_DIRECTION, ACTION_TYPE_OWNER, ACTION_TYPE_STATE, DEPARTMENT_GROUP, DEPARTMENT_STATE, RULE_GROUP, RULE_STATE, SEND_WHEN, SETTING_TYPE, SUBSCRIPTION_GROUP, SUBSCRIPTION_STATE, SUBSCRIPTION_TYPE, codesOf, type Direction, type SettingType } from "./choices";
+import { ACCOUNT_ACTIVE, ACTION_LEVEL, ACTION_TYPE_DIRECTION, ACTION_TYPE_OWNER, ACTION_TYPE_STATE, DEPARTMENT_GROUP, DEPARTMENT_STATE, RULE_GROUP, RULE_STATE, SEND_WHEN, SETTING_TYPE, SUBSCRIPTION_GROUP, SUBSCRIPTION_STATE, SUBSCRIPTION_TYPE, codesOf, type Direction, type SettingType } from "./choices";
 import { IdMap, asBase, bind, dateOnly, friendly, isGuid, must, num, readAll, text, trunc } from "./common";
 import { NotConnectedError } from "./notConnected";
 
-/** The BU code that means "any business unit" on a Limit rule. */
+/** The entity set of the Account table, used to write the Account lookup of a rule or a subscription. */
+const ACCOUNT_ENTITY_SET = "cr301_accounts";
+/** OData filter that keeps only the accounts the app loads (the Account table has about 11,900 rows). */
+const ACCOUNT_FILTER = LIVE_ACCOUNT_NAMES.map((n) => `cr301_acccountname eq '${n.replace(/'/g, "''")}'`).join(" or ");
+
 /** The old text code of "all business units" in ilc_businessunitcode. It is only read (such a rule counts as all business units). */
 export const ALL_BUSINESS_UNITS_CODE = "ALL";
 
@@ -68,8 +74,8 @@ const GENERAL_DEFAULTS: GeneralSettings = {
   planning: { conversionPct: 25, unitCost: 5, capacitySharePct: 35, trials: 400 }, forecastMethod: "trailing7", patientReference: 1000,
 };
 
-const SCOPE_COLUMNS: { field: Exclude<ScopeField, "svc">; column: "ilc_specialtyid" | "ilc_doctorid" | "ilc_diagnosiscode" }[] = [
-  { field: "spec", column: "ilc_specialtyid" }, { field: "doc", column: "ilc_doctorid" }, { field: "dx", column: "ilc_diagnosiscode" },
+const SCOPE_COLUMNS: { field: ScopeField; column: "ilc_specialtyid" | "ilc_doctorid" | "ilc_diagnosiscode" | "ilc_serviceid" }[] = [
+  { field: "spec", column: "ilc_specialtyid" }, { field: "doc", column: "ilc_doctorid" }, { field: "dx", column: "ilc_diagnosiscode" }, { field: "svc", column: "ilc_serviceid" },
 ];
 
 export class DataverseSetupRepository implements SetupRepository {
@@ -94,12 +100,12 @@ export class DataverseSetupRepository implements SetupRepository {
 
   private async read(): Promise<Setup> {
     const [accountRows, ruleRows, deptRows, typeRows, settingRows, subRows, recipientRows] = await Promise.all([
-      readAll("Accounts", (o) => AccountsService.getAll(o), { select: ["accountid", "name", "ilc_dotcareaccountcode", "statecode"], filter: "ilc_dotcareaccountcode ne null", orderBy: ["name"] }),
+      readAll("Accounts", (o) => Cr301_accountsService.getAll(o), { select: ["cr301_accountid", "cr301_acccountname", "cr301_accountcode", "statecode"], filter: ACCOUNT_FILTER, orderBy: ["cr301_acccountname"] }),
       readAll("Limit rules", (o) => Ilc_limitrulesService.getAll(o), { select: ["ilc_limitruleid", "ilc_limitrulename", "_ilc_account_value", "_ilc_businessunit_value", "ilc_businessunitcode", "ilc_limitgroup", "ilc_limitamount", "ilc_amberatpercent", "ilc_redatpercent", "ilc_minimumsample", "ilc_rushdaythresholdpercent", "ilc_effectivefrom", "ilc_effectiveto", "statecode"] }),
       readAll("Department groups", (o) => Ilc_departmentgroupsService.getAll(o), { select: ["ilc_departmentgroupid", "ilc_dotcaredepartmentcode", "ilc_limitgroup", "statecode"] }),
       readAll("Action types", (o) => Ilc_actiontypesService.getAll(o), { select: ["ilc_actiontypeid", "ilc_name", "ilc_ownerteam", "ilc_levels", "ilc_direction", "ilc_defaultduedays", "ilc_active", "statecode"] }),
       readAll("System settings", (o) => Ilc_generalsettingsService.getAll(o), { select: ["ilc_generalsettingid", "ilc_name", "ilc_value", "statecode"] }),
-      readAll("Alert subscriptions", (o) => Ilc_alertsubscriptionsService.getAll(o), { select: ["ilc_alertsubscriptionid", "ilc_subscriptionid", "ilc_type", "_ilc_account_value", "_ilc_businessunit_value", "ilc_limitgroup", "ilc_specialtyid", "ilc_doctorid", "ilc_diagnosiscode", "ilc_sendwhen", "ilc_teamschatorchannellink", "ilc_sendtime", "createdon", "statecode"] }),
+      readAll("Alert subscriptions", (o) => Ilc_alertsubscriptionsService.getAll(o), { select: ["ilc_alertsubscriptionid", "ilc_subscriptionid", "ilc_type", "_ilc_account_value", "_ilc_businessunit_value", "ilc_limitgroup", "ilc_specialtyid", "ilc_doctorid", "ilc_diagnosiscode", "ilc_serviceid", "ilc_sendwhen", "ilc_teamschatorchannellink", "ilc_sendtime", "createdon", "statecode"] }),
       // A failed read stops the load on purpose: subscriptions shown without people could be saved with nobody and delete every recipient row.
       readAll("Subscription recipients", (o) => Ilc_subscriptionrecipientsService.getAll(o), { select: ["ilc_subscriptionrecipientid", "_ilc_alertsubscription_value", "_ilc_recipient_value"] }),
     ]);
@@ -111,14 +117,14 @@ export class DataverseSetupRepository implements SetupRepository {
     const recipientPeople = await readUsersById([...new Set(recipientRows.map((r) => r._ilc_recipient_value || ""))]);
     const notes: string[] = [];
 
-    const accounts: Account[] = accountRows.map((r) => ({ id: r.accountid, name: text(r.name), dotcareCode: text(r.ilc_dotcareaccountcode), active: r.statecode === ACCOUNT_ACTIVE, ownerTeam: "Insurance" }));
+    const accounts: Account[] = accountRows.map((r) => ({ id: r.cr301_accountid, name: text(r.cr301_acccountname), dotcareCode: text(r.cr301_accountcode), active: r.statecode === ACCOUNT_ACTIVE, ownerTeam: "Insurance" }));
     const accountIds = new Set(accounts.map((a) => a.id));
 
     const rules: LimitRule[] = [];
     ruleRows.forEach((r) => {
       const id = this.ruleIds.show(r.ilc_limitruleid, r.ilc_limitrulename);
       const group = RULE_GROUP.value(r.ilc_limitgroup), buId = r._ilc_businessunit_value || "All", legacyCode = text(r.ilc_businessunitcode).trim(), from = dateOnly(r.ilc_effectivefrom), accountId = r._ilc_account_value || "";
-      const missing = [!group && "Limit group", !r._ilc_businessunit_value && !!legacyCode && legacyCode.toUpperCase() !== ALL_BUSINESS_UNITS_CODE && `a business unit (the old code ${legacyCode} is no longer used)`, !from && "Valid from", !(num(r.ilc_limitamount) > 0) && "Limit", !accountId && "Account", accountId && !accountIds.has(accountId) && "an account with a Dotcare code"].filter(Boolean);
+      const missing = [!group && "Limit group", !r._ilc_businessunit_value && !!legacyCode && legacyCode.toUpperCase() !== ALL_BUSINESS_UNITS_CODE && `a business unit (the old code ${legacyCode} is no longer used)`, !from && "Valid from", !(num(r.ilc_limitamount) > 0) && "Limit", !accountId && "Account", accountId && !accountIds.has(accountId) && `a loaded account (the app loads only ${LIVE_ACCOUNT_NAMES.join(", ")} for now)`].filter(Boolean);
       if (missing.length || !group || !from) { notes.push(`Limit rule ${id} is not shown: ${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} missing.`); return; }
       rules.push({
         id, accountId, buId, group, limit: num(r.ilc_limitamount),
@@ -138,7 +144,7 @@ export class DataverseSetupRepository implements SetupRepository {
       const dir = ACTION_TYPE_DIRECTION.value(r.ilc_direction) ?? "Either";
       return {
         id: r.ilc_actiontypeid, name: text(r.ilc_name), owner: ACTION_TYPE_OWNER.value(r.ilc_ownerteam) ?? "Insurance",
-        scope: codesOf(r.ilc_levels).map((c) => ACTION_LEVEL.value(c)).filter((f): f is Exclude<ScopeField, "svc"> => !!f),
+        scope: codesOf(r.ilc_levels).map((c) => ACTION_LEVEL.value(c)).filter((f): f is ScopeField => !!f),
         direction: dir === "Either" ? "Both" : dir, dueDays: num(r.ilc_defaultduedays), segment: false, active: r.ilc_active !== false && r.statecode === ACTION_TYPE_STATE.active.statecode,
       };
     });
@@ -204,17 +210,16 @@ export class DataverseSetupRepository implements SetupRepository {
     }
   }
 
-  private async saveAccount(a: Account) {
-    const base = { name: a.name, ilc_dotcareaccountcode: a.dotcareCode };
-    if (isGuid(a.id)) must("Account", await AccountsService.update(a.id, asBase<AccountsBase>({ ...base, statecode: a.active ? ACCOUNT_ACTIVE : ACCOUNT_INACTIVE })));
-    else must("Account", await AccountsService.create(asBase<AccountsBase>(base)));
+  /** The Account table belongs to other apps too: this app only reads it. */
+  private async saveAccount(a: Account): Promise<void> {
+    throw new Error(`Accounts are kept in the Account table in Dataverse and are not edited here. Add or change "${a.name || "the account"}" there.`);
   }
 
   /** Returns the id of the row when it was created (not when it was updated). */
   private async saveRule(r: LimitRule): Promise<string | undefined> {
     if (!isGuid(r.accountId)) throw new Error("Choose an account from Dataverse for this rule.");
     const fields = asBase<Ilc_limitrulesBase>({
-      "ilc_Account@odata.bind": bind("accounts", r.accountId), "ilc_BusinessUnit@odata.bind": this.buBind(r.buId),
+      "ilc_Account@odata.bind": bind(ACCOUNT_ENTITY_SET, r.accountId), "ilc_BusinessUnit@odata.bind": this.buBind(r.buId),
       ilc_limitgroup: RULE_GROUP.code(r.group), ilc_limitamount: r.limit, ilc_amberatpercent: r.amber, ilc_redatpercent: r.red, ilc_minimumsample: r.min,
       ilc_rushdaythresholdpercent: r.rush, ilc_effectivefrom: r.from, ilc_effectiveto: r.to || null, ...(r.status === "Active" ? RULE_STATE.active : RULE_STATE.inactive),
     });
@@ -230,7 +235,7 @@ export class DataverseSetupRepository implements SetupRepository {
   }
 
   private async saveActionType(t: ActionType) {
-    const levels = t.scope.map((f) => (f === "svc" ? undefined : ACTION_LEVEL.code(f))).filter((c): c is number => c != null);
+    const levels = t.scope.map((f) => ACTION_LEVEL.code(f)).filter((c): c is number => c != null);
     const fields = asBase<Ilc_actiontypesBase>({
       ilc_name: t.name, ilc_actiontypename: t.name, ilc_ownerteam: ACTION_TYPE_OWNER.code(t.owner), ilc_direction: ACTION_TYPE_DIRECTION.code((t.direction === "Both" ? "Either" : t.direction) as Direction),
       ilc_defaultduedays: t.dueDays, ilc_active: t.active,
@@ -249,7 +254,7 @@ export class DataverseSetupRepository implements SetupRepository {
     SCOPE_COLUMNS.forEach(({ field, column }) => { scope[column] = instant ? s.scope[field]?.trim() || null : null; });
     const fields = asBase<Ilc_alertsubscriptionsBase>({
       ilc_type: SUBSCRIPTION_TYPE.code(instant ? "alert" : "summary"),
-      "ilc_Account@odata.bind": s.accountId === "All" ? null : bind("accounts", s.accountId),
+      "ilc_Account@odata.bind": s.accountId === "All" ? null : bind(ACCOUNT_ENTITY_SET, s.accountId),
       "ilc_BusinessUnit@odata.bind": this.buBind(s.buId), ilc_limitgroup: s.group === "All" ? null : SUBSCRIPTION_GROUP.code(s.group),
       ilc_sendwhen: instant && s.sendWhen ? SEND_WHEN.code(s.sendWhen) : null, ilc_teamschatorchannellink: s.teamsLink ? trunc(s.teamsLink, 500) : null,
       ilc_sendtime: instant ? null : s.time || null, ...scope, ...(s.active ? SUBSCRIPTION_STATE.active : SUBSCRIPTION_STATE.inactive),

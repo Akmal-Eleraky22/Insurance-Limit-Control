@@ -5,10 +5,10 @@
  */
 
 export const dataSourcesInfo = {
-  "accounts": {
+  "cr301_accounts": {
     "tableId": "",
     "version": "",
-    "primaryKey": "accountid",
+    "primaryKey": "cr301_accountid",
     "dataSourceType": "Dataverse",
     "apis": {}
   },

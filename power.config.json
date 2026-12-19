@@ -67,8 +67,8 @@
           "logicalName": "ilc_departmentgroup"
         },
         "accounts": {
-          "entitySetName": "accounts",
-          "logicalName": "account"
+          "entitySetName": "cr301_accounts",
+          "logicalName": "cr301_account"
         },
         "subscriptionrecipients": {
           "entitySetName": "ilc_subscriptionrecipients",

@@ -44,14 +44,24 @@ export interface Ilc_actionsBase {
   "ilc_AssignedTo@odata.bind"?: string;
   ilc_averageafter?: number;
   ilc_averagebefore?: number;
+  "ilc_Batch@odata.bind"?: string;
+  ilc_charge?: number;
   ilc_diagnosiscode?: string;
+  ilc_diagnosisname?: string;
   ilc_direction: Ilc_actionsilc_direction;
   ilc_doctorid?: string;
+  ilc_doctorname?: string;
   ilc_duedate: string;
   "ilc_LimitRuleID@odata.bind": string;
   ilc_outcome?: string;
+  ilc_overunder?: number;
   ilc_ownerteam: Ilc_actionsilc_ownerteam;
+  ilc_patients?: number;
+  ilc_servicecode?: string;
+  ilc_serviceid?: string;
+  ilc_servicename?: string;
   ilc_specialtyid?: string;
+  ilc_specialtyname?: string;
   ilc_status: Ilc_actionsilc_status;
   importsequencenumber?: number;
   overriddencreatedon?: string;
@@ -60,6 +70,7 @@ export interface Ilc_actionsBase {
   statecode: Ilc_actionsstatecode;
   statuscode?: Ilc_actionsstatuscode;
   timezoneruleversionnumber?: number;
+  "TransactionCurrencyId@odata.bind"?: string;
   utcconversiontimezonecode?: number;
 }
 
@@ -69,12 +80,16 @@ export interface Ilc_actions extends Ilc_actionsBase {
   createdon?: string;
   createdonbehalfbyname?: string;
   createdonbehalfbyyominame: string;
+  exchangerate?: number;
   ilc_actiontypeidname?: string;
   ilc_alertidname?: string;
   ilc_assignedtoname?: string;
   ilc_assignedtoyominame?: string;
+  ilc_batchname?: string;
+  ilc_charge_base?: number;
   ilc_directionname?: string;
   ilc_limitruleidname?: string;
+  ilc_overunder_base?: number;
   ilc_ownerteamname?: string;
   ilc_statusname?: string;
   modifiedbyname?: string;
@@ -87,6 +102,7 @@ export interface Ilc_actions extends Ilc_actionsBase {
   owningbusinessunitname: string;
   statecodename?: string;
   statuscodename?: string;
+  transactioncurrencyidname?: string;
   versionnumber?: number;
   createdby?: object;
   _createdby_value?: string;
@@ -98,6 +114,8 @@ export interface Ilc_actions extends Ilc_actionsBase {
   _ilc_alertid_value?: string;
   ilc_assignedto?: object;
   _ilc_assignedto_value?: string;
+  ilc_batch?: object;
+  _ilc_batch_value?: string;
   ilc_limitruleid?: object;
   _ilc_limitruleid_value?: string;
   modifiedby?: object;
@@ -110,4 +128,6 @@ export interface Ilc_actions extends Ilc_actionsBase {
   _owningteam_value?: string;
   owninguser?: object;
   _owninguser_value?: string;
+  transactioncurrencyid?: object;
+  _transactioncurrencyid_value?: string;
 }

@@ -41,6 +41,7 @@ export interface Ilc_alertsubscriptionsBase {
   ilc_limitgroup?: Ilc_alertsubscriptionsilc_limitgroup;
   ilc_sendtime?: string;
   ilc_sendwhen?: Ilc_alertsubscriptionsilc_sendwhen;
+  ilc_serviceid?: string;
   ilc_specialtyid?: string;
   ilc_subscriptionid?: string;
   ilc_teamschatorchannellink?: string;
@@ -60,7 +61,6 @@ export interface Ilc_alertsubscriptions extends Ilc_alertsubscriptionsBase {
   createdonbehalfbyname?: string;
   createdonbehalfbyyominame: string;
   ilc_accountname?: string;
-  ilc_accountyominame?: string;
   ilc_businessunitname?: string;
   ilc_limitgroupname?: string;
   ilc_sendwhenname?: string;

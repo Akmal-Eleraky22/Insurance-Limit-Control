@@ -7,6 +7,7 @@ import type { LimitGroup } from "../../../domain/types";
 import { useData, useViewState, type SetupOp } from "../../../state/AppStore";
 import { Icon, type IconName } from "../../icons";
 import { Button, Card, Chip, Empty, Kpi, PageHead, SearchBox, Select } from "../../components/primitives";
+import { LIVE_ACCOUNT_NAMES } from "../../../config/accounts";
 import { AccountForm, BuMappingForm, C1Form, CareUnitForm, DepartmentMappingForm, PlanningForm, SETTING_LABEL, SettingForm, ThresholdForm, TypeForm, type SettingKey } from "./SetupForms";
 
 const per = (g: LimitGroup) => (GROUP_UNIT[g] === "night" ? "per patient-night" : "per unique patient");
@@ -100,7 +101,7 @@ function UnmappedCodes({ onForm, close }: { onForm: (f: ReactNode) => void; clos
   };
   const list = c.unmapped.codes, snap = c.source === "snapshot";
   return (
-    <Card title={<>{snap ? "Unmapped source values" : "Unmapped Dotcare codes"} {list.length > 0 && <span className="count-badge" aria-label={`${list.length} unmapped`}>{list.length}</span>}</>} icon="link" sub={snap ? "Contractor and department values in the SQL snapshots that match no account or department mapping. Their rows are left out until mapped. Matching is exact." : "Visits with these codes are left out until mapped."} id="unmapped">
+    <Card title={<>{snap ? "Unmapped source values" : "Unmapped Dotcare codes"} {list.length > 0 && <span className="count-badge" aria-label={`${list.length} unmapped`}>{list.length}</span>}</>} icon="link" sub={snap ? "Contractor, Account Name and department values in the SQL snapshots that match no account or department mapping. Their rows are left out until mapped. An account is matched by its record (Account Name), or by its code or name ignoring letter case." : "Visits with these codes are left out until mapped."} id="unmapped">
       {!list.length ? <Empty title={snap ? "All source values are mapped." : "All Dotcare codes are mapped."} icon="checkCircle" /> : (
         <div className="tw"><table className="dt" data-unmapped-settings>
           <thead><tr><th>{snap ? "Source value" : "Dotcare code"}</th><th>Kind</th><th className="n">{snap ? "Rows left out" : "Visits left out"}</th><th>Map to</th><th></th></tr></thead>
@@ -111,9 +112,9 @@ function UnmappedCodes({ onForm, close }: { onForm: (f: ReactNode) => void; clos
                 <td className="code">{u.code}<span className="sub">First seen {shortDay(u.firstDay)}</span></td>
                 <td>{u.codeType}</td>
                 <td className="n">{int(u.visits)}</td>
-                <td>{u.codeType === "Account" ? <span className="note">A new insurance account</span> : <Select ariaLabel={`Map ${u.code} to`} value={pick[k] || ""} onChange={(v) => { setPick({ ...pick, [k]: v }); setErr({ ...err, [k]: "" }); }} error={err[k] || undefined} options={[["", "Choose…"] as [string, string]].concat(opts)} />}
+                <td>{u.codeType === "Account" ? <span className="note">{c.live ? "An account in the Account table" : "A new insurance account"}</span> : <Select ariaLabel={`Map ${u.code} to`} value={pick[k] || ""} onChange={(v) => { setPick({ ...pick, [k]: v }); setErr({ ...err, [k]: "" }); }} error={err[k] || undefined} options={[["", "Choose…"] as [string, string]].concat(opts)} />}
                   {err[k] && <span className="sub t-red" role="alert">{err[k]}</span>}</td>
-                <td className="n">{u.codeType === "Account" ? <Button size="xs" kind="primary" icon="plus" onClick={() => onForm(<AccountForm preCode={u.code} onClose={close} />)}>Add account</Button> : <Button size="xs" kind="primary" aria-label={`Save mapping for ${u.code}`} onClick={() => save(u)}>Save</Button>}</td>
+                <td className="n">{u.codeType === "Account" ? (c.live ? null : <Button size="xs" kind="primary" icon="plus" onClick={() => onForm(<AccountForm preCode={u.code} onClose={close} />)}>Add account</Button>) : <Button size="xs" kind="primary" aria-label={`Save mapping for ${u.code}`} onClick={() => save(u)}>Save</Button>}</td>
               </tr>
             );
           })}</tbody>
@@ -156,7 +157,7 @@ function Section({ sec }: { sec: SectionDef }) {
   const table = (show: boolean, children: ReactNode) => (show ? <div className="tw">{children}</div> : null);
   return (
     <>
-      <PageHead eyebrow="System settings" title={sec.title} sub={sec.note}>{add[tab]}</PageHead>
+      <PageHead eyebrow="System settings" title={sec.title} sub={tab === "accounts" && c.live ? `Accounts come from the Account table in Dataverse and are read only here. For now the app loads only: ${LIVE_ACCOUNT_NAMES.join(", ")}.` : sec.note}>{tab === "accounts" && c.live ? null : add[tab]}</PageHead>
       <Card title={tab === "depts" ? "Departments" : undefined} icon={tab === "depts" ? "layers" : undefined} sub={tab === "depts" ? "Department code from the source and the limit group its charges count toward." : undefined}>
         {tab in counts && <>
           <div className="toolbar">
@@ -168,8 +169,8 @@ function Section({ sec }: { sec: SectionDef }) {
           {!counts[tab] && <Empty title="No matching records">Clear the search or change the status filter.</Empty>}
         </>}
         {tab === "accounts" && table(accounts.length > 0,
-          <table className="dt"><thead><tr><th>Account</th><th>Dotcare account code</th><th>Owner team</th><th>Active</th><th className="n">Rules</th><th></th></tr></thead>
-            <tbody>{accounts.map((a) => <tr key={a.id}><td><b>{a.name}</b></td><td className="code">{a.dotcareCode}</td><td>{a.ownerTeam}</td><td>{active(a.active)}</td><td className="n">{s.rules.filter((r) => r.accountId === a.id).length}</td><E on={() => setForm(<AccountForm rec={a} onClose={close} />)} /></tr>)}</tbody></table>)}
+          <table className="dt"><thead><tr><th>Account</th><th>{c.live ? "Account code" : "Dotcare account code"}</th><th>Owner team</th><th>Active</th><th className="n">Rules</th><th></th></tr></thead>
+            <tbody>{accounts.map((a) => <tr key={a.id}><td><b>{a.name}</b></td><td className="code">{a.dotcareCode}</td><td>{a.ownerTeam}</td><td>{active(a.active)}</td><td className="n">{s.rules.filter((r) => r.accountId === a.id).length}</td>{c.live ? <td></td> : <E on={() => setForm(<AccountForm rec={a} onClose={close} />)} />}</tr>)}</tbody></table>)}
         {tab === "bus" && table(bus.length > 0,
           <table className="dt"><thead><tr><th>Business unit</th><th>Source</th><th>Dotcare BU code</th><th>Mapping active</th><th></th></tr></thead>
             <tbody>{bus.map(({ b, m }) => m ? <tr key={m.id}><td><b>{b.name}</b></td><td className="note">Dataverse · businessunit</td><td className="code">{m.dotcareCode}</td><td>{active(m.active)}</td><E on={() => setForm(<BuMappingForm rec={m} onClose={close} />)} /></tr> : <tr key={b.id}><td><b>{b.name}</b></td><td className="note">Dataverse · businessunit</td><td><Chip tone="warn" sm>No Dotcare code</Chip></td><td>—</td><td></td></tr>)}</tbody></table>)}
@@ -221,7 +222,7 @@ function SnapshotFeed() {
           ["INP or ICU rows", i.unsupported.reduce((a, u) => a + u.rows, 0), "Not used: INP and ICU are limited per patient-night, and the source has no patient-nights yet."],
           ["Days without a snapshot", missing.length, "The change between the snapshots before and after is spread evenly over the days in between."],
         ] as [string, number, string][]).map((r) => <tr key={r[0]}><td>{r[0]}</td><td className="n"><b>{int(r[1])}</b></td><td>{r[2]}</td></tr>)}</tbody></table></div>
-      <p className="note" style={{ marginTop: 8 }}>The source has no business unit, so its figures are shown for "All hospitals" and judged against rules for all business units.{i.merged.length ? ` Several source departments are counted in one limit group (${i.merged.join("; ")}): their patients are added, so a patient in both may count twice.` : ""}</p>
+      <p className="note" style={{ marginTop: 8 }}>{i.buIds.length ? `The snapshot rows carry a business unit (${i.buIds.length} in this month): each unit is judged by its own rule, or by an "All" rule. "All hospitals" is the units added together, so a patient seen in two units counts in both.` : 'No snapshot row has a business unit yet, so the figures are shown for "All hospitals" and judged against rules for all business units.'}{i.merged.length ? ` Several source departments are counted in one limit group (${i.merged.join("; ")}): their patients are added, so a patient in both may count twice.` : ""}</p>
     </div>
   );
 }

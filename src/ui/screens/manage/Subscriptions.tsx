@@ -145,7 +145,7 @@ export function SubscriptionForm({ rec, onClose }: { rec?: AlertSubscription; on
         {instant && <>
           <Select label="Specialty (optional)" value={f.scope.spec || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, spec: v || undefined, doc: undefined } })} options={[["", "Any specialty"] as [string, string]].concat(values("spec").map((v) => [v, v] as [string, string]))} />
           <Select label="Doctor (optional)" value={f.scope.doc || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, doc: v || undefined } })} options={[["", "Any doctor"] as [string, string]].concat(values("doc", { spec: f.scope.spec }).map((v) => [v, valName(v)] as [string, string]))} hint="Setting a doctor makes this a doctor-level subscription." />
-          {c.live ? null : c.source === "snapshot"
+          {c.source === "snapshot"
             ? <Select label="Service (optional)" value={f.scope.svc || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, svc: v || undefined } })} options={[["", "Any service"] as [string, string]].concat(values("svc", { spec: f.scope.spec, doc: f.scope.doc }).map((v) => [v, valName(v)] as [string, string]))} />
             : <Select label="Diagnosis (optional)" value={f.scope.dx || ""} onChange={(v) => setF({ ...f, scope: { ...f.scope, dx: v || undefined } })} options={[["", "Any diagnosis"] as [string, string]].concat(values("dx", { spec: f.scope.spec, doc: f.scope.doc }).map((v) => [v, valName(v)] as [string, string]))} />}
           <Select wide label="Send when" value={f.sendWhen} onChange={(x) => setF({ ...f, sendWhen: x as AlertType })} {...v.f("sendWhen")} options={ALERT_TYPES.map((t) => [t, ALERT_LABEL[t]] as [string, string])}

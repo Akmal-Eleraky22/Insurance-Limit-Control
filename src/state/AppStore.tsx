@@ -115,8 +115,11 @@ function useAppState() {
         snapSet ? repos.snapshots.loadSummary(iso(1), iso(DIM)) : Promise.resolve([] as SnapshotSummaryRow[]),
       ]);
       if (no !== loadNo.current) return;
-      // The SQL snapshots have no business unit: their figures belong to one pseudo business unit ("All hospitals").
-      const bus = snapSet ? [SOURCE_BU] : refBus;
+      // SQL snapshots: the business units are the ones the rows carry (their Business Unit lookup). Rows with no unit (older loads) have only
+      // the pseudo unit "All hospitals", which is also the units added together; it is picked in the filter bar, not evaluated twice.
+      const known = new Map(refBus.map((b) => [b.id, b] as const));
+      const unitIds = [...new Set(summary.map((s) => s.buId || "").filter(Boolean))];
+      const bus = snapSet ? (unitIds.length ? unitIds.map((id) => known.get(id) || { id, name: "Business unit " + id.slice(0, 8), active: true }) : [SOURCE_BU]) : refBus;
       detailCache.current = new Map();
       setDetailRows(null);
       if (snapSet) {
@@ -157,7 +160,7 @@ function useAppState() {
   /* ---------- Names ---------- */
   const names = useMemo(() => {
     const a = new Map((data?.setup.accounts || []).map((x) => [x.id, x.name] as const));
-    const b = new Map([...(data?.units || []), ...(data?.bus || [])].map((x) => [x.id, x.name] as const));
+    const b = new Map([...(data?.units || []), ...(data?.bus || []), ...(data?.snap ? [SOURCE_BU] : [])].map((x) => [x.id, x.name] as const));
     return { account: (id: string) => a.get(id) || id, bu: (id: string) => b.get(id) || id };
   }, [data?.setup.accounts, data?.bus, data?.units]);
 
@@ -213,6 +216,11 @@ function useAppState() {
     const over = withRule.find(([a, b]) => evaluate(base.idx.get(ruleKey(a, b, g)), ruleOnDay(data.setup, a, b, g, asof)!, asof, fm0).status === "red");
     const pick = over || withRule[0];
     if (pick) setSel({ accountId: pick[0], buId: pick[1], group: g });
+    else {
+      // No rule yet: at least start on an account that exists.
+      const first = data.setup.accounts.find((a) => a.active);
+      if (first && !data.setup.accounts.some((a) => a.active && a.id === sel.accountId)) setSel((s) => ({ ...s, accountId: first.id }));
+    }
   }, [data, base]);
 
   /** Last day that can be shown: the newest snapshot on snapshot data, the last feed day otherwise. */
@@ -259,7 +267,13 @@ function useAppState() {
     registerValueNames(d.names);
     return d;
   }, [detailRows, mappingSig]);
-  const detailLines = useMemo(() => (details && !(snapMode && sel.buId !== "All" && sel.buId !== SOURCE_BU.id) ? details.lines.filter((l) => l.accountId === sel.accountId && l.group === sel.group) : []), [details, sel.accountId, sel.group, sel.buId, snapMode]);
+  // One unit chosen: its rows only (none when the data has no rows for it). "All hospitals" / All: every unit's rows.
+  const detailLines = useMemo(() => {
+    if (!details) return [];
+    const one = snapMode && sel.buId !== "All" && sel.buId !== SOURCE_BU.id;
+    if (one && !snapModel?.info.buIds.includes(sel.buId)) return [];
+    return details.lines.filter((l) => l.accountId === sel.accountId && l.group === sel.group && (!one || l.bu === sel.buId));
+  }, [details, sel.accountId, sel.group, sel.buId, snapMode, snapModel]);
 
   /** Daily unmapped check for a given Setup: visit codes on patient-level data, contractor and department values on snapshots. */
   const checkUnmapped = useCallback((setup: Setup): { hits: ReturnType<typeof unmappedCheck>["hits"]; codes: UnmappedCode[] } => {
@@ -291,14 +305,14 @@ function useAppState() {
     return list.concat((data?.setup.recipientPeople || []).filter((p) => !have.has(p.id.toLowerCase())).map((p) => ({ ...p, inactive: true })));
   }, [data?.people, data?.setup.recipientPeople]);
 
-  /** The business units of the filter bar: the units the data has (SQL snapshots: "All hospitals") plus every unit of the Business Unit table. */
+  /** The business units of the filter bar: on SQL snapshots "All hospitals" first, then the units the data has, then every other unit of the Business Unit table. */
   const buChoices = useMemo(() => {
     if (!data) return [];
     const have = new Set(data.bus.map((b) => b.id));
-    return data.bus.concat(data.units.filter((u) => !have.has(u.id))).filter((b) => b.active);
-  }, [data?.bus, data?.units]);
-  /** The SQL snapshots have no business unit, so a real unit chosen in the filter bar has no figures (yet). */
-  const noUnitData = (buId: string) => snapMode && buId !== "All" && buId !== SOURCE_BU.id;
+    return (data.snap ? [SOURCE_BU] : []).concat(data.bus.filter((b) => b.id !== SOURCE_BU.id), data.units.filter((u) => !have.has(u.id))).filter((b) => b.active);
+  }, [data?.bus, data?.units, data?.snap]);
+  /** SQL snapshots: a unit chosen in the filter bar that has no snapshot rows has no figures (yet). */
+  const noUnitData = (buId: string) => snapMode && buId !== "All" && buId !== SOURCE_BU.id && !snapModel?.info.buIds.includes(buId);
 
   const scheduled = useMemo(() => {
     // Live: the summaries are sent by a flow that does not exist yet, so nothing is simulated here.

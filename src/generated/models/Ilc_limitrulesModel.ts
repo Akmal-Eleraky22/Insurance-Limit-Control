@@ -20,7 +20,7 @@ export const Ilc_limitrulesstatuscode = {
 export type Ilc_limitrulesstatuscode = keyof typeof Ilc_limitrulesstatuscode;
 
 export interface Ilc_limitrulesBase {
-  "ilc_Account@odata.bind": string;
+  "ilc_Account@odata.bind"?: string;
   ilc_amberatpercent: number;
   "ilc_BusinessUnit@odata.bind"?: string;
   ilc_businessunitcode: string;
@@ -52,7 +52,6 @@ export interface Ilc_limitrules extends Ilc_limitrulesBase {
   createdonbehalfbyyominame: string;
   exchangerate?: number;
   ilc_accountname?: string;
-  ilc_accountyominame?: string;
   ilc_businessunitname?: string;
   ilc_limitamount_base?: number;
   ilc_limitgroupname?: string;

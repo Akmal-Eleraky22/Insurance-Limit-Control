@@ -12,7 +12,8 @@ export const Ilc_actiontypesilc_levels = {
   100000000: 'Account',
   100000001: 'Specialty',
   100000002: 'Doctor',
-  100000003: 'Diagnosis'
+  100000003: 'Diagnosis',
+  100000004: 'Service'
 } as const;
 export type Ilc_actiontypesilc_levels = keyof typeof Ilc_actiontypesilc_levels;
 export const Ilc_actiontypesilc_ownerteam = {

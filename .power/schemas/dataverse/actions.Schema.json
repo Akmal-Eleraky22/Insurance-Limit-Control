@@ -72,6 +72,14 @@
           "required": true,
           "maxLength": 100
         },
+        "exchangerate": {
+          "type": "string",
+          "title": "Exchange Rate",
+          "x-ms-dataverse-attribute": "exchangerate",
+          "x-ms-dataverse-type": "DecimalType",
+          "x-ms-schema-name": "ExchangeRate",
+          "x-ms-read-only": true
+        },
         "ilc_actionid": {
           "type": "string",
           "title": "Action",
@@ -163,6 +171,37 @@
           "x-ms-dataverse-type": "DecimalType",
           "x-ms-schema-name": "ilc_AverageBefore"
         },
+        "ilc_batch": {
+          "type": "string",
+          "title": "Batch",
+          "x-ms-dataverse-attribute": "ilc_batch",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "ilc_Batch"
+        },
+        "ilc_batchname": {
+          "type": "string",
+          "title": "ilc_batchname",
+          "x-ms-dataverse-attribute": "ilc_batchname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_BatchName",
+          "x-ms-read-only": true,
+          "maxLength": 100
+        },
+        "ilc_charge": {
+          "type": "string",
+          "title": "Charge",
+          "x-ms-dataverse-attribute": "ilc_charge",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_charge"
+        },
+        "ilc_charge_base": {
+          "type": "string",
+          "title": "Charge (Base)",
+          "x-ms-dataverse-attribute": "ilc_charge_base",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_charge_Base",
+          "x-ms-read-only": true
+        },
         "ilc_diagnosiscode": {
           "type": "string",
           "title": "Diagnosis Code",
@@ -170,6 +209,14 @@
           "x-ms-dataverse-type": "StringType",
           "x-ms-schema-name": "ilc_DiagnosisCode",
           "maxLength": 100
+        },
+        "ilc_diagnosisname": {
+          "type": "string",
+          "title": "Diagnosis Name",
+          "x-ms-dataverse-attribute": "ilc_diagnosisname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_diagnosisname",
+          "maxLength": 200
         },
         "ilc_direction": {
           "type": "string",
@@ -214,6 +261,14 @@
           "x-ms-schema-name": "ilc_DoctorID",
           "maxLength": 100
         },
+        "ilc_doctorname": {
+          "type": "string",
+          "title": "Doctor Name",
+          "x-ms-dataverse-attribute": "ilc_doctorname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_doctorname",
+          "maxLength": 200
+        },
         "ilc_duedate": {
           "type": "string",
           "title": "Due Date",
@@ -246,6 +301,21 @@
           "x-ms-dataverse-type": "StringType",
           "x-ms-schema-name": "ilc_Outcome",
           "maxLength": 4000
+        },
+        "ilc_overunder": {
+          "type": "string",
+          "title": "Over Under",
+          "x-ms-dataverse-attribute": "ilc_overunder",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_overunder"
+        },
+        "ilc_overunder_base": {
+          "type": "string",
+          "title": "Over Under (Base)",
+          "x-ms-dataverse-attribute": "ilc_overunder_base",
+          "x-ms-dataverse-type": "MoneyType",
+          "x-ms-schema-name": "ilc_overunder_Base",
+          "x-ms-read-only": true
         },
         "ilc_ownerteam": {
           "type": "string",
@@ -291,12 +361,51 @@
           "x-ms-schema-name": "ilc_ownerteamName",
           "x-ms-read-only": true
         },
+        "ilc_patients": {
+          "type": "string",
+          "title": "Patients",
+          "x-ms-dataverse-attribute": "ilc_patients",
+          "x-ms-dataverse-type": "IntegerType",
+          "x-ms-schema-name": "ilc_patients"
+        },
+        "ilc_servicecode": {
+          "type": "string",
+          "title": "Service Code",
+          "x-ms-dataverse-attribute": "ilc_servicecode",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_servicecode",
+          "maxLength": 50
+        },
+        "ilc_serviceid": {
+          "type": "string",
+          "title": "Service ID",
+          "x-ms-dataverse-attribute": "ilc_serviceid",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_ServiceID",
+          "maxLength": 100
+        },
+        "ilc_servicename": {
+          "type": "string",
+          "title": "Service Name",
+          "x-ms-dataverse-attribute": "ilc_servicename",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_servicename",
+          "maxLength": 200
+        },
         "ilc_specialtyid": {
           "type": "string",
           "title": "Specialty ID",
           "x-ms-dataverse-attribute": "ilc_specialtyid",
           "x-ms-dataverse-type": "StringType",
           "x-ms-schema-name": "ilc_SpecialtyID",
+          "maxLength": 100
+        },
+        "ilc_specialtyname": {
+          "type": "string",
+          "title": "Specialty Name",
+          "x-ms-dataverse-attribute": "ilc_specialtyname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_specialtyname",
           "maxLength": 100
         },
         "ilc_status": {
@@ -555,6 +664,22 @@
           "x-ms-dataverse-attribute": "timezoneruleversionnumber",
           "x-ms-dataverse-type": "IntegerType",
           "x-ms-schema-name": "TimeZoneRuleVersionNumber"
+        },
+        "transactioncurrencyid": {
+          "type": "string",
+          "title": "Currency",
+          "x-ms-dataverse-attribute": "transactioncurrencyid",
+          "x-ms-dataverse-type": "LookupType",
+          "x-ms-schema-name": "TransactionCurrencyId"
+        },
+        "transactioncurrencyidname": {
+          "type": "string",
+          "title": "transactioncurrencyidname",
+          "x-ms-dataverse-attribute": "transactioncurrencyidname",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "TransactionCurrencyIdName",
+          "x-ms-read-only": true,
+          "maxLength": 100
         },
         "utcconversiontimezonecode": {
           "type": "string",

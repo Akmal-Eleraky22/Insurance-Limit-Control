@@ -14,6 +14,8 @@ export const Ilc_chargeperuniquepatientsstatuscode = {
 export type Ilc_chargeperuniquepatientsstatuscode = keyof typeof Ilc_chargeperuniquepatientsstatuscode;
 
 export interface Ilc_chargeperuniquepatientsBase {
+  "ilc_AccountName@odata.bind"?: string;
+  "ilc_BusinessUnit@odata.bind"?: string;
   ilc_charge?: number;
   ilc_chargeperuniquepatient1?: number;
   ilc_chargeperuniquepatientid: string;
@@ -39,6 +41,8 @@ export interface Ilc_chargeperuniquepatients extends Ilc_chargeperuniquepatients
   createdon?: string;
   createdonbehalfbyname?: string;
   createdonbehalfbyyominame: string;
+  ilc_accountnamename?: string;
+  ilc_businessunitname?: string;
   modifiedbyname?: string;
   modifiedbyyominame: string;
   modifiedon?: string;
@@ -54,6 +58,10 @@ export interface Ilc_chargeperuniquepatients extends Ilc_chargeperuniquepatients
   _createdby_value?: string;
   createdonbehalfby?: object;
   _createdonbehalfby_value?: string;
+  ilc_accountname?: object;
+  _ilc_accountname_value?: string;
+  ilc_businessunit?: object;
+  _ilc_businessunit_value?: string;
   modifiedby?: object;
   _modifiedby_value?: string;
   modifiedonbehalfby?: object;

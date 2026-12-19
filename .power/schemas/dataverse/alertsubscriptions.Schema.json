@@ -86,16 +86,7 @@
           "x-ms-dataverse-type": "StringType",
           "x-ms-schema-name": "ilc_AccountName",
           "x-ms-read-only": true,
-          "maxLength": 160
-        },
-        "ilc_accountyominame": {
-          "type": "string",
-          "title": "ilc_accountyominame",
-          "x-ms-dataverse-attribute": "ilc_accountyominame",
-          "x-ms-dataverse-type": "StringType",
-          "x-ms-schema-name": "ilc_AccountYomiName",
-          "x-ms-read-only": true,
-          "maxLength": 160
+          "maxLength": 500
         },
         "ilc_alertsubscriptionid": {
           "type": "string",
@@ -225,6 +216,14 @@
           "x-ms-dataverse-type": "VirtualType",
           "x-ms-schema-name": "ilc_sendwhenName",
           "x-ms-read-only": true
+        },
+        "ilc_serviceid": {
+          "type": "string",
+          "title": "Service ID",
+          "x-ms-dataverse-attribute": "ilc_serviceid",
+          "x-ms-dataverse-type": "StringType",
+          "x-ms-schema-name": "ilc_ServiceID",
+          "maxLength": 100
         },
         "ilc_specialtyid": {
           "type": "string",
