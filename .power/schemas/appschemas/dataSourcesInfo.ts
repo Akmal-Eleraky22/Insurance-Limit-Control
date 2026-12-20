@@ -19,6 +19,13 @@ export const dataSourcesInfo = {
     "dataSourceType": "Dataverse",
     "apis": {}
   },
+  "ilc_actionsendbatchs": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "ilc_actionsendbatchid",
+    "dataSourceType": "Dataverse",
+    "apis": {}
+  },
   "ilc_actiontypes": {
     "tableId": "",
     "version": "",

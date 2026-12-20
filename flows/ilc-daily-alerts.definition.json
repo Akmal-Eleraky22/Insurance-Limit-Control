@@ -1,0 +1,939 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "$connections": {
+      "defaultValue": {},
+      "type": "Object"
+    },
+    "$authentication": {
+      "defaultValue": {},
+      "type": "SecureObject"
+    }
+  },
+  "triggers": {
+    "Recurrence": {
+      "type": "Recurrence",
+      "recurrence": {
+        "frequency": "Day",
+        "interval": 1,
+        "timeZone": "Egypt Standard Time",
+        "schedule": {
+          "hours": [
+            "13"
+          ],
+          "minutes": [
+            0
+          ]
+        }
+      }
+    }
+  },
+  "actions": {
+    "Init_Snap": {
+      "type": "InitializeVariable",
+      "inputs": {
+        "variables": [
+          {
+            "name": "Snap",
+            "type": "array",
+            "value": []
+          }
+        ]
+      },
+      "runAfter": {}
+    },
+    "Init_Keys": {
+      "type": "InitializeVariable",
+      "inputs": {
+        "variables": [
+          {
+            "name": "Keys",
+            "type": "array",
+            "value": []
+          }
+        ]
+      },
+      "runAfter": {
+        "Init_Snap": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Init_Out": {
+      "type": "InitializeVariable",
+      "inputs": {
+        "variables": [
+          {
+            "name": "Out",
+            "type": "array",
+            "value": []
+          }
+        ]
+      },
+      "runAfter": {
+        "Init_Keys": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Init_DsId": {
+      "type": "InitializeVariable",
+      "inputs": {
+        "variables": [
+          {
+            "name": "DsId",
+            "type": "string",
+            "value": ""
+          }
+        ]
+      },
+      "runAfter": {
+        "Init_Out": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Get_levelmin": {
+      "type": "OpenApiConnection",
+      "inputs": {
+        "host": {
+          "connectionName": "shared_commondataserviceforapps-1",
+          "operationId": "ListRecords",
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+        },
+        "parameters": {
+          "entityName": "ilc_generalsettings",
+          "$select": "ilc_value",
+          "$filter": "statecode eq 0 and ilc_name eq 'DrillDownMinimum'",
+          "$top": 1
+        },
+        "authentication": "@parameters('$authentication')"
+      },
+      "runAfter": {
+        "Init_DsId": [
+          "Succeeded"
+        ]
+      }
+    },
+    "LevelMin": {
+      "type": "Compose",
+      "inputs": "@int(coalesce(first(outputs('Get_levelmin')?['body/value'])?['ilc_value'],'10'))",
+      "runAfter": {
+        "Get_levelmin": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Get_latest": {
+      "type": "OpenApiConnection",
+      "inputs": {
+        "host": {
+          "connectionName": "shared_commondataserviceforapps-1",
+          "operationId": "ListRecords",
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+        },
+        "parameters": {
+          "entityName": "ilc_chargeperuniquepatients",
+          "$select": "ilc_datadate",
+          "$filter": "ilc_datadate le @{formatDateTime(convertFromUtc(utcNow(),'Egypt Standard Time'),'yyyy-MM-dd')}",
+          "$orderby": "ilc_datadate desc",
+          "$top": 1
+        },
+        "authentication": "@parameters('$authentication')"
+      },
+      "runAfter": {
+        "LevelMin": [
+          "Succeeded"
+        ]
+      }
+    },
+    "No_data": {
+      "type": "If",
+      "expression": "@empty(outputs('Get_latest')?['body/value'])",
+      "actions": {
+        "Stop_no_data": {
+          "type": "Terminate",
+          "inputs": {
+            "runStatus": "Succeeded"
+          },
+          "runAfter": {}
+        }
+      },
+      "else": {
+        "actions": {}
+      },
+      "runAfter": {
+        "Get_latest": [
+          "Succeeded"
+        ]
+      }
+    },
+    "D": {
+      "type": "Compose",
+      "inputs": "@formatDateTime(addHours(first(outputs('Get_latest')?['body/value'])?['ilc_datadate'],12),'yyyy-MM-dd')",
+      "runAfter": {
+        "No_data": [
+          "Succeeded"
+        ]
+      }
+    },
+    "List_month": {
+      "type": "OpenApiConnection",
+      "inputs": {
+        "host": {
+          "connectionName": "shared_commondataserviceforapps-1",
+          "operationId": "ListRecords",
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+        },
+        "parameters": {
+          "entityName": "ilc_chargeperuniquepatients",
+          "$select": "ilc_datadate,ilc_department,_ilc_accountname_value,_ilc_businessunit_value,ilc_charge,ilc_uniquepatient",
+          "$filter": "ilc_datadate ge @{substring(outputs('D'),0,8)}01 and ilc_datadate le @{outputs('D')} and _ilc_accountname_value ne null",
+          "$orderby": "createdon desc"
+        },
+        "authentication": "@parameters('$authentication')"
+      },
+      "runtimeConfiguration": {
+        "paginationPolicy": {
+          "minimumItemCount": 5000
+        }
+      },
+      "runAfter": {
+        "D": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Each_row": {
+      "type": "Foreach",
+      "foreach": "@outputs('List_month')?['body/value']",
+      "actions": {
+        "Row_key": {
+          "type": "Compose",
+          "inputs": "@concat(formatDateTime(addHours(items('Each_row')?['ilc_datadate'],12),'yyyy-MM-dd'),'|',items('Each_row')?['_ilc_accountname_value'],'|',coalesce(items('Each_row')?['_ilc_businessunit_value'],''),'|',items('Each_row')?['ilc_department'])",
+          "runAfter": {}
+        },
+        "Row_new": {
+          "type": "If",
+          "expression": "@not(contains(variables('Keys'),outputs('Row_key')))",
+          "actions": {
+            "Add_key": {
+              "type": "AppendToArrayVariable",
+              "inputs": {
+                "name": "Keys",
+                "value": "@outputs('Row_key')"
+              },
+              "runAfter": {}
+            },
+            "Add_snap": {
+              "type": "AppendToArrayVariable",
+              "inputs": {
+                "name": "Snap",
+                "value": {
+                  "dn": "@int(formatDateTime(addHours(items('Each_row')?['ilc_datadate'],12),'yyyyMMdd'))",
+                  "acc": "@items('Each_row')?['_ilc_accountname_value']",
+                  "bu": "@coalesce(items('Each_row')?['_ilc_businessunit_value'],'')",
+                  "dept": "@items('Each_row')?['ilc_department']",
+                  "N": "@float(coalesce(items('Each_row')?['ilc_uniquepatient'],0))",
+                  "C": "@float(coalesce(items('Each_row')?['ilc_charge'],0))"
+                }
+              },
+              "runAfter": {
+                "Add_key": [
+                  "Succeeded"
+                ]
+              }
+            }
+          },
+          "else": {
+            "actions": {}
+          },
+          "runAfter": {
+            "Row_key": [
+              "Succeeded"
+            ]
+          }
+        }
+      },
+      "runtimeConfiguration": {
+        "concurrency": {
+          "repetitions": 1
+        }
+      },
+      "runAfter": {
+        "List_month": [
+          "Succeeded"
+        ]
+      }
+    },
+    "List_rules": {
+      "type": "OpenApiConnection",
+      "inputs": {
+        "host": {
+          "connectionName": "shared_commondataserviceforapps-1",
+          "operationId": "ListRecords",
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+        },
+        "parameters": {
+          "entityName": "ilc_limitrules",
+          "$select": "ilc_limitruleid,ilc_limitrulename,_ilc_account_value,_ilc_businessunit_value,ilc_businessunitcode,ilc_limitamount,ilc_amberatpercent,ilc_redatpercent,ilc_minimumsample",
+          "$filter": "statecode eq 0 and ilc_limitgroup eq 100000000 and ilc_effectivefrom le @{outputs('D')} and (ilc_effectiveto eq null or ilc_effectiveto ge @{outputs('D')})"
+        },
+        "authentication": "@parameters('$authentication')"
+      },
+      "runAfter": {
+        "Each_row": [
+          "Succeeded"
+        ]
+      }
+    },
+    "List_depts": {
+      "type": "OpenApiConnection",
+      "inputs": {
+        "host": {
+          "connectionName": "shared_commondataserviceforapps-1",
+          "operationId": "ListRecords",
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+        },
+        "parameters": {
+          "entityName": "ilc_departmentgroups",
+          "$select": "ilc_dotcaredepartmentcode",
+          "$filter": "statecode eq 0 and ilc_limitgroup eq 100000000"
+        },
+        "authentication": "@parameters('$authentication')"
+      },
+      "runAfter": {
+        "List_rules": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Dept_codes": {
+      "type": "Select",
+      "inputs": {
+        "from": "@outputs('List_depts')?['body/value']",
+        "select": "@item()?['ilc_dotcaredepartmentcode']"
+      },
+      "runAfter": {
+        "List_depts": [
+          "Succeeded"
+        ]
+      }
+    },
+    "List_subs": {
+      "type": "OpenApiConnection",
+      "inputs": {
+        "host": {
+          "connectionName": "shared_commondataserviceforapps-1",
+          "operationId": "ListRecords",
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+        },
+        "parameters": {
+          "entityName": "ilc_alertsubscriptions",
+          "$select": "ilc_alertsubscriptionid,ilc_subscriptionid,_ilc_account_value,_ilc_businessunit_value,ilc_limitgroup,ilc_sendwhen,ilc_specialtyid,ilc_doctorid,ilc_serviceid,ilc_diagnosiscode",
+          "$filter": "statecode eq 0 and (ilc_sendwhen eq 100000000 or ilc_sendwhen eq 100000001)"
+        },
+        "authentication": "@parameters('$authentication')"
+      },
+      "runAfter": {
+        "Dept_codes": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Each_rule": {
+      "type": "Foreach",
+      "foreach": "@outputs('List_rules')?['body/value']",
+      "actions": {
+        "IsAll": {
+          "type": "Compose",
+          "inputs": "@or(empty(items('Each_rule')?['_ilc_businessunit_value']),equals(items('Each_rule')?['ilc_businessunitcode'],'bu-source'))",
+          "runAfter": {}
+        },
+        "Own_BUs": {
+          "type": "Select",
+          "inputs": {
+            "from": "@outputs('List_rules')?['body/value']",
+            "select": "@if(equals(item()?['_ilc_account_value'],items('Each_rule')?['_ilc_account_value']),coalesce(item()?['_ilc_businessunit_value'],'-'),'-')"
+          },
+          "runAfter": {
+            "IsAll": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Rule_rows": {
+          "type": "Query",
+          "inputs": {
+            "from": "@variables('Snap')",
+            "where": "@and(equals(item()?['acc'],items('Each_rule')?['_ilc_account_value']),contains(body('Dept_codes'),item()?['dept']),if(outputs('IsAll'),not(contains(body('Own_BUs'),item()?['bu'])),equals(item()?['bu'],items('Each_rule')?['_ilc_businessunit_value'])))"
+          },
+          "runAfter": {
+            "Own_BUs": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Rows_D": {
+          "type": "Query",
+          "inputs": {
+            "from": "@body('Rule_rows')",
+            "where": "@equals(item()?['dn'],int(replace(outputs('D'),'-','')))"
+          },
+          "runAfter": {
+            "Rule_rows": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Has_rows": {
+          "type": "If",
+          "expression": "@not(empty(body('Rows_D')))",
+          "actions": {
+            "N": {
+              "type": "Compose",
+              "inputs": "@float(xpath(xml(json(concat('{\"r\":{\"v\":',string(body('Rows_D')),'}}'))),'sum(/r/v/N)'))",
+              "runAfter": {}
+            },
+            "C": {
+              "type": "Compose",
+              "inputs": "@float(xpath(xml(json(concat('{\"r\":{\"v\":',string(body('Rows_D')),'}}'))),'sum(/r/v/C)'))",
+              "runAfter": {
+                "N": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Before_dns": {
+              "type": "Select",
+              "inputs": {
+                "from": "@body('Rule_rows')",
+                "select": "@if(less(item()?['dn'],int(replace(outputs('D'),'-',''))),item()?['dn'],0)"
+              },
+              "runAfter": {
+                "C": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Pdn": {
+              "type": "Compose",
+              "inputs": "@max(union(body('Before_dns'),createArray(0)))",
+              "runAfter": {
+                "Before_dns": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Pdate": {
+              "type": "Compose",
+              "inputs": "@concat(substring(string(max(outputs('Pdn'),19000101)),0,4),'-',substring(string(max(outputs('Pdn'),19000101)),4,2),'-',substring(string(max(outputs('Pdn'),19000101)),6,2))",
+              "runAfter": {
+                "Pdn": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Rows_P": {
+              "type": "Query",
+              "inputs": {
+                "from": "@body('Rule_rows')",
+                "where": "@equals(item()?['dn'],outputs('Pdn'))"
+              },
+              "runAfter": {
+                "Pdate": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "St": {
+              "type": "Compose",
+              "inputs": "@if(or(lessOrEquals(outputs('N'),0),less(outputs('N'),float(coalesce(items('Each_rule')?['ilc_minimumsample'],0)))),100000000,if(greaterOrEquals(mul(outputs('C'),100),mul(float(items('Each_rule')?['ilc_redatpercent']),mul(outputs('N'),float(items('Each_rule')?['ilc_limitamount'])))),100000003,if(greaterOrEquals(mul(outputs('C'),100),mul(float(items('Each_rule')?['ilc_amberatpercent']),mul(outputs('N'),float(items('Each_rule')?['ilc_limitamount'])))),100000002,100000001)))",
+              "runAfter": {
+                "Rows_P": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "StP": {
+              "type": "Compose",
+              "inputs": "@if(or(lessOrEquals(float(xpath(xml(json(concat('{\"r\":{\"v\":',string(body('Rows_P')),'}}'))),'sum(/r/v/N)')),0),less(float(xpath(xml(json(concat('{\"r\":{\"v\":',string(body('Rows_P')),'}}'))),'sum(/r/v/N)')),float(coalesce(items('Each_rule')?['ilc_minimumsample'],0)))),100000000,if(greaterOrEquals(mul(float(xpath(xml(json(concat('{\"r\":{\"v\":',string(body('Rows_P')),'}}'))),'sum(/r/v/C)')),100),mul(float(items('Each_rule')?['ilc_redatpercent']),mul(float(xpath(xml(json(concat('{\"r\":{\"v\":',string(body('Rows_P')),'}}'))),'sum(/r/v/N)')),float(items('Each_rule')?['ilc_limitamount'])))),100000003,if(greaterOrEquals(mul(float(xpath(xml(json(concat('{\"r\":{\"v\":',string(body('Rows_P')),'}}'))),'sum(/r/v/C)')),100),mul(float(items('Each_rule')?['ilc_amberatpercent']),mul(float(xpath(xml(json(concat('{\"r\":{\"v\":',string(body('Rows_P')),'}}'))),'sum(/r/v/N)')),float(items('Each_rule')?['ilc_limitamount'])))),100000002,100000001)))",
+              "runAfter": {
+                "St": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Find_ds": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps-1",
+                  "operationId": "ListRecords",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "ilc_dailystatuses",
+                  "$select": "ilc_dailystatusid",
+                  "$filter": "_ilc_limitruleid_value eq @{items('Each_rule')?['ilc_limitruleid']} and ilc_statusdate eq @{outputs('D')}",
+                  "$top": 1
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {
+                "StP": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Ds_exists": {
+              "type": "If",
+              "expression": "@not(empty(outputs('Find_ds')?['body/value']))",
+              "actions": {
+                "Set_ds_old": {
+                  "type": "SetVariable",
+                  "inputs": {
+                    "name": "DsId",
+                    "value": "@first(outputs('Find_ds')?['body/value'])?['ilc_dailystatusid']"
+                  },
+                  "runAfter": {}
+                }
+              },
+              "else": {
+                "actions": {
+                  "Create_ds": {
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionName": "shared_commondataserviceforapps-1",
+                        "operationId": "CreateRecord",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                      },
+                      "parameters": {
+                        "entityName": "ilc_dailystatuses",
+                        "item/ilc_dailystatusname": "@{items('Each_rule')?['ilc_limitrulename']} · @{outputs('D')}",
+                        "item/ilc_LimitRuleID@odata.bind": "ilc_limitrules(@{items('Each_rule')?['ilc_limitruleid']})",
+                        "item/ilc_statusdate": "@outputs('D')",
+                        "item/ilc_lastrefresh": "@utcNow()",
+                        "item/ilc_patientsornights": "@int(formatNumber(outputs('N'),'0'))",
+                        "item/ilc_charge": "@outputs('C')",
+                        "item/ilc_limitamount": "@float(items('Each_rule')?['ilc_limitamount'])",
+                        "item/ilc_average": "@div(outputs('C'),outputs('N'))",
+                        "item/ilc_headroom": "@sub(mul(outputs('N'),float(items('Each_rule')?['ilc_limitamount'])),outputs('C'))",
+                        "item/ilc_utilizationpercent": "@mul(div(outputs('C'),mul(outputs('N'),float(items('Each_rule')?['ilc_limitamount']))),100)",
+                        "item/ilc_loss": "@max(0,sub(outputs('C'),mul(outputs('N'),float(items('Each_rule')?['ilc_limitamount']))))",
+                        "item/ilc_statustodayst": "@outputs('St')"
+                      },
+                      "authentication": "@parameters('$authentication')"
+                    },
+                    "runAfter": {}
+                  },
+                  "Set_ds_new": {
+                    "type": "SetVariable",
+                    "inputs": {
+                      "name": "DsId",
+                      "value": "@outputs('Create_ds')?['body/ilc_dailystatusid']"
+                    },
+                    "runAfter": {
+                      "Create_ds": [
+                        "Succeeded"
+                      ]
+                    }
+                  }
+                }
+              },
+              "runAfter": {
+                "Find_ds": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Rule_worse": {
+              "type": "If",
+              "expression": "@greater(max(0,sub(outputs('St'),100000001)),max(0,sub(outputs('StP'),100000001)))",
+              "actions": {
+                "Sev": {
+                  "type": "Compose",
+                  "inputs": "@if(equals(outputs('St'),100000003),100000001,100000000)",
+                  "runAfter": {}
+                },
+                "Rule_subs": {
+                  "type": "Query",
+                  "inputs": {
+                    "from": "@outputs('List_subs')?['body/value']",
+                    "where": "@and(equals(item()?['ilc_sendwhen'],outputs('Sev')),empty(item()?['ilc_specialtyid']),empty(item()?['ilc_doctorid']),empty(item()?['ilc_serviceid']),empty(item()?['ilc_diagnosiscode']),or(empty(item()?['_ilc_account_value']),equals(item()?['_ilc_account_value'],items('Each_rule')?['_ilc_account_value'])),or(empty(item()?['_ilc_businessunit_value']),equals(item()?['_ilc_businessunit_value'],items('Each_rule')?['_ilc_businessunit_value'])),or(equals(item()?['ilc_limitgroup'],null),equals(item()?['ilc_limitgroup'],100000000)))"
+                  },
+                  "runAfter": {
+                    "Sev": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Each_rule_sub": {
+                  "type": "Foreach",
+                  "foreach": "@body('Rule_subs')",
+                  "actions": {
+                    "Create_rule_alert": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps-1",
+                          "operationId": "CreateRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ilc_alerts",
+                          "item/ilc_alertname": "@{if(equals(outputs('Sev'),100000001),'Over limit','Warning')} · @{outputs('D')}",
+                          "item/ilc_DailyStatusID@odata.bind": "ilc_dailystatuses(@{variables('DsId')})",
+                          "item/ilc_alertdate": "@outputs('D')",
+                          "item/ilc_severity": "@outputs('Sev')",
+                          "item/ilc_triggertext": "@concat('Month to date: ',if(equals(outputs('StP'),100000003),'Over limit',if(equals(outputs('StP'),100000002),'Warning',if(equals(outputs('StP'),100000001),'Within limit','Not enough data'))),' → ',if(equals(outputs('St'),100000003),'Over limit',if(equals(outputs('St'),100000002),'Warning',if(equals(outputs('St'),100000001),'Within limit','Not enough data'))),'. Used ',concat(formatNumber(mul(div(outputs('C'),mul(outputs('N'),float(items('Each_rule')?['ilc_limitamount']))),100),'0.0'),'%'),'.')",
+                          "item/ilc_AlertSubscriptionID@odata.bind": "ilc_alertsubscriptions(@{items('Each_rule_sub')?['ilc_alertsubscriptionid']})"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      },
+                      "runAfter": {}
+                    },
+                    "Add_rule_row": {
+                      "type": "AppendToArrayVariable",
+                      "inputs": {
+                        "name": "Out",
+                        "value": {
+                          "Alert": "@{if(equals(outputs('Sev'),100000001),'Over limit','Warning')}",
+                          "Where": "@{items('Each_rule')?['_ilc_account_value@OData.Community.Display.V1.FormattedValue']} · @{if(outputs('IsAll'),'All business units',items('Each_rule')?['_ilc_businessunit_value@OData.Community.Display.V1.FormattedValue'])} · OPD & ER",
+                          "Level": "Whole limit",
+                          "Average": "@{formatNumber(div(outputs('C'),outputs('N')),'#,##0.00')}",
+                          "Limit": "@{formatNumber(float(items('Each_rule')?['ilc_limitamount']),'#,##0')}",
+                          "Used": "@{concat(formatNumber(mul(div(outputs('C'),mul(outputs('N'),float(items('Each_rule')?['ilc_limitamount']))),100),'0.0'),'%')}",
+                          "Patients": "@{formatNumber(outputs('N'),'#,##0')}",
+                          "Charge": "@{formatNumber(outputs('C'),'#,##0')}",
+                          "Loss": "@{formatNumber(max(0,sub(outputs('C'),mul(outputs('N'),float(items('Each_rule')?['ilc_limitamount'])))),'#,##0')}",
+                          "Subscription": "@{items('Each_rule_sub')?['ilc_subscriptionid']}"
+                        }
+                      },
+                      "runAfter": {
+                        "Create_rule_alert": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Close_rule_sub": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps-1",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ilc_alertsubscriptions",
+                          "recordId": "@items('Each_rule_sub')?['ilc_alertsubscriptionid']",
+                          "item/statecode": 1,
+                          "item/statuscode": 2
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      },
+                      "runAfter": {
+                        "Add_rule_row": [
+                          "Succeeded"
+                        ]
+                      }
+                    }
+                  },
+                  "runtimeConfiguration": {
+                    "concurrency": {
+                      "repetitions": 1
+                    }
+                  },
+                  "runAfter": {
+                    "Rule_subs": [
+                      "Succeeded"
+                    ]
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              },
+              "runAfter": {
+                "Ds_exists": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Level_subs": {
+              "type": "Query",
+              "inputs": {
+                "from": "@outputs('List_subs')?['body/value']",
+                "where": "@and(not(empty(item()?['ilc_doctorid'])),not(empty(item()?['ilc_serviceid'])),or(empty(item()?['_ilc_account_value']),equals(item()?['_ilc_account_value'],items('Each_rule')?['_ilc_account_value'])),or(empty(item()?['_ilc_businessunit_value']),equals(item()?['_ilc_businessunit_value'],items('Each_rule')?['_ilc_businessunit_value'])),or(equals(item()?['ilc_limitgroup'],null),equals(item()?['ilc_limitgroup'],100000000)))"
+              },
+              "runAfter": {
+                "Rule_worse": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Each_sub": {
+              "type": "Foreach",
+              "foreach": "@body('Level_subs')",
+              "actions": {
+                "List_det": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps-1",
+                      "operationId": "ListRecords",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "entityName": "ilc_chargeperuniquepatientdetailses",
+                      "$select": "ilc_datadate,ilc_medicaldepartment,ilc_specialty,ilc_doctorname,ilc_servicename,_ilc_accountname_value,ilc_charge,ilc_uniquepatient",
+                      "$filter": "(ilc_datadate eq @{outputs('D')} or ilc_datadate eq @{outputs('Pdate')}) and ilc_doctorkey eq @{replace(items('Each_sub')?['ilc_doctorid'],'DR-','')} and ilc_serviceid eq @{replace(items('Each_sub')?['ilc_serviceid'],'SV-','')}@{if(outputs('IsAll'),'',concat(' and _ilc_businessunit_value eq ',items('Each_rule')?['_ilc_businessunit_value']))}",
+                      "$orderby": "createdon desc"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  },
+                  "runAfter": {}
+                },
+                "Det_ok": {
+                  "type": "Query",
+                  "inputs": {
+                    "from": "@outputs('List_det')?['body/value']",
+                    "where": "@and(contains(body('Dept_codes'),item()?['ilc_medicaldepartment']),or(empty(item()?['_ilc_accountname_value']),equals(item()?['_ilc_accountname_value'],items('Each_rule')?['_ilc_account_value'])))"
+                  },
+                  "runAfter": {
+                    "List_det": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Det_D": {
+                  "type": "Query",
+                  "inputs": {
+                    "from": "@body('Det_ok')",
+                    "where": "@equals(formatDateTime(addHours(item()?['ilc_datadate'],12),'yyyy-MM-dd'),outputs('D'))"
+                  },
+                  "runAfter": {
+                    "Det_ok": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Det_P": {
+                  "type": "Query",
+                  "inputs": {
+                    "from": "@body('Det_ok')",
+                    "where": "@equals(formatDateTime(addHours(item()?['ilc_datadate'],12),'yyyy-MM-dd'),outputs('Pdate'))"
+                  },
+                  "runAfter": {
+                    "Det_D": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "LN": {
+                  "type": "Compose",
+                  "inputs": "@float(coalesce(first(body('Det_D'))?['ilc_uniquepatient'],0))",
+                  "runAfter": {
+                    "Det_P": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "LC": {
+                  "type": "Compose",
+                  "inputs": "@float(coalesce(first(body('Det_D'))?['ilc_charge'],0))",
+                  "runAfter": {
+                    "LN": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "LSt": {
+                  "type": "Compose",
+                  "inputs": "@if(or(lessOrEquals(outputs('LN'),0),less(outputs('LN'),outputs('LevelMin'))),100000000,if(greaterOrEquals(mul(outputs('LC'),100),mul(float(items('Each_rule')?['ilc_redatpercent']),mul(outputs('LN'),float(items('Each_rule')?['ilc_limitamount'])))),100000003,if(greaterOrEquals(mul(outputs('LC'),100),mul(float(items('Each_rule')?['ilc_amberatpercent']),mul(outputs('LN'),float(items('Each_rule')?['ilc_limitamount'])))),100000002,100000001)))",
+                  "runAfter": {
+                    "LC": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "LStP": {
+                  "type": "Compose",
+                  "inputs": "@if(or(lessOrEquals(float(coalesce(first(body('Det_P'))?['ilc_uniquepatient'],0)),0),less(float(coalesce(first(body('Det_P'))?['ilc_uniquepatient'],0)),outputs('LevelMin'))),100000000,if(greaterOrEquals(mul(float(coalesce(first(body('Det_P'))?['ilc_charge'],0)),100),mul(float(items('Each_rule')?['ilc_redatpercent']),mul(float(coalesce(first(body('Det_P'))?['ilc_uniquepatient'],0)),float(items('Each_rule')?['ilc_limitamount'])))),100000003,if(greaterOrEquals(mul(float(coalesce(first(body('Det_P'))?['ilc_charge'],0)),100),mul(float(items('Each_rule')?['ilc_amberatpercent']),mul(float(coalesce(first(body('Det_P'))?['ilc_uniquepatient'],0)),float(items('Each_rule')?['ilc_limitamount'])))),100000002,100000001)))",
+                  "runAfter": {
+                    "LSt": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Level_fires": {
+                  "type": "If",
+                  "expression": "@and(greater(max(0,sub(outputs('LSt'),100000001)),max(0,sub(outputs('LStP'),100000001))),equals(outputs('LSt'),if(equals(items('Each_sub')?['ilc_sendwhen'],100000001),100000003,100000002)))",
+                  "actions": {
+                    "Path": {
+                      "type": "Compose",
+                      "inputs": "@concat(first(body('Det_D'))?['ilc_specialty'],' › ',first(body('Det_D'))?['ilc_doctorname'],' › ',first(body('Det_D'))?['ilc_servicename'])",
+                      "runAfter": {}
+                    },
+                    "Create_level_alert": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps-1",
+                          "operationId": "CreateRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ilc_alerts",
+                          "item/ilc_alertname": "@{if(equals(items('Each_sub')?['ilc_sendwhen'],100000001),'Over limit','Warning')} · @{outputs('D')}",
+                          "item/ilc_DailyStatusID@odata.bind": "ilc_dailystatuses(@{variables('DsId')})",
+                          "item/ilc_alertdate": "@outputs('D')",
+                          "item/ilc_severity": "@items('Each_sub')?['ilc_sendwhen']",
+                          "item/ilc_triggertext": "@concat(outputs('Path'),': now ',if(equals(outputs('LSt'),100000003),'Over limit',if(equals(outputs('LSt'),100000002),'Warning',if(equals(outputs('LSt'),100000001),'Within limit','Not enough data'))),'. Average ',formatNumber(div(outputs('LC'),outputs('LN')),'0.00'),' against the limit of ',string(float(items('Each_rule')?['ilc_limitamount'])),'.')",
+                          "item/ilc_AlertSubscriptionID@odata.bind": "ilc_alertsubscriptions(@{items('Each_sub')?['ilc_alertsubscriptionid']})"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      },
+                      "runAfter": {
+                        "Path": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Add_level_row": {
+                      "type": "AppendToArrayVariable",
+                      "inputs": {
+                        "name": "Out",
+                        "value": {
+                          "Alert": "@{if(equals(items('Each_sub')?['ilc_sendwhen'],100000001),'Over limit','Warning')}",
+                          "Where": "@{items('Each_rule')?['_ilc_account_value@OData.Community.Display.V1.FormattedValue']} · @{if(outputs('IsAll'),'All business units',items('Each_rule')?['_ilc_businessunit_value@OData.Community.Display.V1.FormattedValue'])} · OPD & ER",
+                          "Level": "@{outputs('Path')}",
+                          "Average": "@{formatNumber(div(outputs('LC'),outputs('LN')),'#,##0.00')}",
+                          "Limit": "@{formatNumber(float(items('Each_rule')?['ilc_limitamount']),'#,##0')}",
+                          "Used": "@{concat(formatNumber(mul(div(outputs('LC'),mul(outputs('LN'),float(items('Each_rule')?['ilc_limitamount']))),100),'0.0'),'%')}",
+                          "Patients": "@{formatNumber(outputs('LN'),'#,##0')}",
+                          "Charge": "@{formatNumber(outputs('LC'),'#,##0')}",
+                          "Loss": "@{formatNumber(max(0,sub(outputs('LC'),mul(outputs('LN'),float(items('Each_rule')?['ilc_limitamount'])))),'#,##0')}",
+                          "Subscription": "@{items('Each_sub')?['ilc_subscriptionid']}"
+                        }
+                      },
+                      "runAfter": {
+                        "Create_level_alert": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Close_level_sub": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps-1",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ilc_alertsubscriptions",
+                          "recordId": "@items('Each_sub')?['ilc_alertsubscriptionid']",
+                          "item/statecode": 1,
+                          "item/statuscode": 2
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      },
+                      "runAfter": {
+                        "Add_level_row": [
+                          "Succeeded"
+                        ]
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  },
+                  "runAfter": {
+                    "LStP": [
+                      "Succeeded"
+                    ]
+                  }
+                }
+              },
+              "runtimeConfiguration": {
+                "concurrency": {
+                  "repetitions": 1
+                }
+              },
+              "runAfter": {
+                "Level_subs": [
+                  "Succeeded"
+                ]
+              }
+            }
+          },
+          "else": {
+            "actions": {}
+          },
+          "runAfter": {
+            "Rows_D": [
+              "Succeeded"
+            ]
+          }
+        }
+      },
+      "runtimeConfiguration": {
+        "concurrency": {
+          "repetitions": 1
+        }
+      },
+      "runAfter": {
+        "List_subs": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Any_new": {
+      "type": "If",
+      "expression": "@greater(length(variables('Out')),0)",
+      "actions": {
+        "Create_HTML_table": {
+          "type": "Table",
+          "inputs": {
+            "from": "@variables('Out')",
+            "format": "HTML"
+          },
+          "runAfter": {}
+        },
+        "Post_message_in_a_chat_or_channel": {
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "connectionName": "shared_teams",
+              "operationId": "PostMessageToConversation",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+            },
+            "parameters": {
+              "poster": "Flow bot",
+              "location": "Group chat",
+              "body/recipient": "19:f5644b06915e46fb8e3e9a491096a082@thread.v2",
+              "body/messageBody": "<h3>Insurance Limit Control - new alerts</h3>\n<p><b>@{length(variables('Out'))} new alert(s)</b> · month to date, data of @{formatDateTime(outputs('D'),'d MMM yyyy')}</p>\n@{replace(replace(body('Create_HTML_table'),'<th>','<th><b>'),'</th>','</b></th>')}\n<p>Open Insurance Limit Control › Alerts to acknowledge them.</p>"
+            },
+            "authentication": "@parameters('$authentication')"
+          },
+          "runAfter": {
+            "Create_HTML_table": [
+              "Succeeded"
+            ]
+          }
+        }
+      },
+      "else": {
+        "actions": {}
+      },
+      "runAfter": {
+        "Each_rule": [
+          "Succeeded"
+        ]
+      }
+    }
+  }
+}

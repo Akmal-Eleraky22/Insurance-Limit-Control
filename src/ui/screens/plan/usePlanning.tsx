@@ -1,4 +1,5 @@
 import { useEffect, useMemo, type ReactNode } from "react";
+import { MONTH } from "../../../domain/calendar";
 import { DIM } from "../../../domain/calendar";
 import { orderSpecialties } from "../../../domain/constants";
 import { simulateExecution } from "../../../domain/engine/execution";
@@ -44,7 +45,7 @@ export function usePlanning() {
       targets: draft, gap: pm.gap, forecastCharge: pm.forecastC, suggested: pm.plan.reduce((a, p) => a + p.n, 0), count: z.n, price: ps.unitCost, rate: ps.conversionPct, gross: z.gross, segment: ps.segment,
       specs: Object.fromEntries(positiveOptions(pm).map((o) => [o.name, { net: o.net, slotRate: pm.left > 0 ? o.capacity / pm.left : 0, avg: o.avg }])),
     };
-    c.approvePlan(ps, v, c.title.split(" · December")[0]);
+    c.approvePlan(ps, v, c.title.split(` · ${MONTH.name}`)[0]);
   };
   return { c, ok, ps, pm, prospects, exec, approved, committed, stock, proposed, draft, z, closed, futureVersions, update, autoBalance, approve, approveBlock, specialties, g };
 }

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ENFORCE_DATAVERSE_ROLES } from "../../config/security";
 import { APP } from "../../config/environment";
-import { fmtDay, iso, isoToDay, shortDay } from "../../domain/calendar";
+import { DIM, MONTH, fmtDay, iso, isoToDay, shortDay } from "../../domain/calendar";
 import { GROUP_LABEL, LIMIT_GROUPS } from "../../domain/constants";
 import { SCREENS, type ScreenId } from "../../domain/permissions";
 import type { LimitGroup } from "../../domain/types";
@@ -50,7 +50,7 @@ export function Shell({ children }: { children: ReactNode }) {
         {navOpen && <SideNav />}
         <main className="content" id="main">
           <ContextBar />
-          {!c.data.setup.general.chargeBasisConfirmed && <div className="banner"><Icon name="info" size={17} /><span><b>Charges are services done as billed.</b> Charge basis not yet confirmed (C1).</span></div>}
+
           {children}
         </main>
       </div>
@@ -145,7 +145,7 @@ function ContextBar() {
       </Field>
       <AsOf />
       {c.source === "snapshot"
-        ? <div className="refresh" data-source-note>SQL snapshot{c.snapKind === "test" ? " (test copy)" : ""}<b>{c.snap?.snapshotDays.includes(c.asof) ? `DataDate ${fmtDay(c.asof)}` : `No snapshot on ${fmtDay(c.asof)}`}</b></div>
+        ? null
         : <div className="refresh">Last data refresh<b>{fmtDay(c.asof)}, 23:00</b></div>}
     </div>
     {c.noUnitData(shownBu) && <div className="banner" data-no-unit-data style={{ marginBottom: 12 }}><Icon name="info" size={17} /><span><b>No figures for {c.names.bu(shownBu)} yet.</b> The SQL snapshots have no rows for this business unit. Choose All hospitals for the total, or a unit that has figures.</span></div>}
@@ -161,12 +161,15 @@ function AsOf() {
     return why.length ? why.join(" · ") : undefined;
   };
   const legend = [bf ? "backfilled" : "", c.snap ? "no snapshot" : ""].filter(Boolean).join(" or ");
+  // SQL snapshots: As of can move to another month (earlier months, or a newer one that has a snapshot). Never past the newest snapshot.
+  const months = !!c.snap && !!c.newest;
+  const pick = (d: string) => (months && (isoToDay(d) < 1 || isoToDay(d) > DIM) ? c.openMonth(d) : c.moveTo(isoToDay(d)));
   return (
     <div className="stepper">
-        <Button aria-label="Previous day" icon="chevronLeft" disabled={c.asof <= 1} onClick={() => c.moveTo(c.asof - 1)} />
-        <DateInput label="As of" value={iso(c.asof)} onChange={(d) => c.moveTo(isoToDay(d))} min={iso(1)} max={iso(c.maxDay)} today={iso(c.today)} dayNote={note}
+        <Button aria-label="Previous day" icon="chevronLeft" disabled={c.asof <= 1 && !months} onClick={() => (c.asof <= 1 ? c.openMonth(iso(0)) : c.moveTo(c.asof - 1))} />
+        <DateInput label="As of" value={iso(c.asof)} onChange={pick} min={months ? undefined : iso(1)} max={months ? c.newest! : iso(c.maxDay)} today={iso(c.today)} dayNote={note}
           noteLegend={legend ? `Dotted days: ${legend}.` : undefined} />
-        <Button aria-label="Next day" icon="chevronRight" disabled={c.asof >= c.maxDay} onClick={() => c.moveTo(c.asof + 1)} />
+        <Button aria-label="Next day" icon="chevronRight" disabled={c.asof >= c.maxDay && !(months && iso(c.asof) < c.newest!)} onClick={() => (c.asof >= c.maxDay ? c.openMonth(iso(c.asof + 1)) : c.moveTo(c.asof + 1))} />
     </div>
   );
 }
@@ -194,7 +197,7 @@ export function TestTools({ onClose }: { onClose: () => void }) {
           </>}
       </div>
       {confirm && <div className="warnbox" role="alert" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-        <span style={{ flex: 1 }}>Process every remaining day up to {fmtDay(c.maxDay)}{c.maxDay === 31 ? " and close December" : " (last day in this data set)"}. You can move the As-of day back afterwards.</span>
+        <span style={{ flex: 1 }}>Process every remaining day up to {fmtDay(c.maxDay)}{c.maxDay === DIM ? ` and close ${MONTH.name}` : " (last day in this data set)"}. You can move the As-of day back afterwards.</span>
         <Button kind="primary" onClick={() => { setConfirm(false); c.moveTo(c.maxDay); onClose(); }}>Run to {shortDay(c.maxDay)}</Button>
       </div>}
     </Modal>

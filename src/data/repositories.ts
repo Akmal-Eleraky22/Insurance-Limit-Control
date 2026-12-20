@@ -6,7 +6,7 @@
  * Every method is async so the mock behaves like the real data layer.
  */
 import type {
-  Acknowledgement, Action, ActivityEntry, AlertType, BusinessUnit, DailyResult, NextMonthRequest, DotcareFeed, DuplicateCodeAttempt, MonthCloseSnapshot,
+  Acknowledgement, Action, ActionFigures, ActivityEntry, AlertType, BusinessUnit, DailyResult, NextMonthRequest, DotcareFeed, DuplicateCodeAttempt, MonthCloseSnapshot,
   Notification, Operations, Person, PlanState, Prospect, RescheduleItem, RoleKey, Setup, SnapshotDetailRow, SnapshotSummaryRow,
 } from "../domain/types";
 
@@ -97,6 +97,11 @@ export interface OperationsRepository {
   acknowledge(alertId: string, ack: Acknowledgement): Promise<void>;
   /** Saves an action. For a new one in Dataverse, returns the number Dataverse gave it (AC-001), so the app shows and logs that number. */
   upsertAction(action: Action): Promise<string | void>;
+  /**
+   * "Send all actions": saves the batch and all its actions in ONE request, so either all are saved or none. A Power
+   * Automate flow starts when the batch is added and posts the actions to the teams. Returns how many were saved.
+   */
+  sendActionBatch(name: string, items: { action: Action; figures: ActionFigures }[]): Promise<{ count: number }>;
   /** Activity log rows written by people (Setup changes, acknowledgements, actions). Read only once written. */
   appendActivity(entries: ActivityEntry[]): Promise<void>;
   saveReschedule(item: RescheduleItem): Promise<void>;

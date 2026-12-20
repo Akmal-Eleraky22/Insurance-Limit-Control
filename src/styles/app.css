@@ -491,3 +491,84 @@ table.dt[data-rules] th { white-space: normal; vertical-align: bottom; line-heig
 table.dt[data-rules] td, table.dt[data-rules] th { padding-left: 10px; padding-right: 10px; }
 table.dt[data-rules] td:nth-child(2) { min-width: 96px; }
 table.dt[data-rules] td:nth-child(3) { min-width: 120px; white-space: nowrap; }
+
+/* ---------- Actions to send: bar at the bottom, review panel on the right ---------- */
+.tray { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 45; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 12px; min-width: min(560px, calc(100vw - 32px)); max-width: calc(100vw - 32px);
+  border-radius: 18px; border: 1px solid rgba(18, 110, 92, .18); background: rgba(255,255,255,.82) linear-gradient(110deg, rgba(217,243,234,.55), rgba(255,255,255,.2));
+  -webkit-backdrop-filter: blur(16px) saturate(1.15); backdrop-filter: blur(16px) saturate(1.15); box-shadow: 0 18px 44px rgba(18, 110, 92, .18), inset 0 1px 0 rgba(255,255,255,.9); animation: tray-in .22s ease-out; }
+@keyframes tray-in { from { opacity: 0; transform: translate(-50%, 14px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.tray-count { flex: none; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: var(--primary); color: #fff; font-weight: 700; font-size: 16px; box-shadow: 0 6px 14px rgba(18,110,92,.3); }
+.tray-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tray-text b { font-size: 14.5px; color: var(--ink-1); }
+.tray-text small { font-size: 12.5px; color: var(--ink-4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tray ~ [aria-live] .toast { bottom: 96px; }
+
+.drawer-scrim { position: fixed; inset: 0; z-index: 50; background: rgba(30, 41, 59, .26); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); display: flex; justify-content: flex-end; }
+.drawer { width: min(520px, 100vw); height: 100%; display: flex; flex-direction: column; background: linear-gradient(180deg, #fff, #f7fbf9); border-left: 1px solid var(--line-2); box-shadow: -24px 0 60px rgba(30, 41, 59, .18); animation: drawer-in .2s ease-out; }
+@keyframes drawer-in { from { transform: translateX(32px); opacity: 0; } to { transform: none; opacity: 1; } }
+.drawer-head { display: flex; gap: 12px; align-items: flex-start; padding: 20px 18px 14px; border-bottom: 1px solid var(--line-3); }
+.drawer-head .ic { width: 38px; height: 38px; flex: none; border-radius: 12px; background: var(--primary-soft); color: var(--primary); display: grid; place-items: center; }
+.drawer-head .tt { flex: 1; min-width: 0; }
+.drawer-head h2 { font-size: 18px; line-height: 24px; font-weight: 700; color: var(--ink-1); }
+.drawer-head p { font-size: 13.5px; color: var(--ink-3); margin-top: 2px; }
+.drawer-head .x { flex: none; width: 35px; height: 35px; padding: 0; color: var(--ink-3); }
+.drawer-body { flex: 1; overflow-y: auto; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 16px; }
+.drawer-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 18px; border-top: 1px solid var(--line-3); background: rgba(255,255,255,.9); }
+.drawer-foot > .btn:first-child, .drawer-foot > .note:first-child { margin-right: auto; }
+
+.tray-team h3 { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--ink-3); margin: 0 0 8px; }
+.tray-team h3 .chip { margin-left: 2px; }
+.tray-item { display: flex; gap: 10px; align-items: flex-start; padding: 12px 12px 12px 14px; margin-bottom: 8px; border-radius: var(--r-md); border: 1px solid var(--card-border); background: linear-gradient(145deg, rgba(255,255,255,.96), rgba(247,251,249,.8)); box-shadow: var(--card-shadow); border-left: 3px solid var(--primary); }
+.tray-item .ti-main { flex: 1; min-width: 0; }
+.ti-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ti-top b { font-size: 14.5px; color: var(--ink-1); }
+.ti-path { font-size: 13.5px; color: var(--ink-2); font-weight: 600; margin-top: 3px; }
+.ti-where { font-size: 12.5px; color: var(--ink-4); margin-top: 1px; }
+.ti-figs { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 9px 0 0; }
+.ti-figs div { display: flex; flex-direction: column; }
+.ti-figs dt { font-size: 11px; color: var(--ink-4); text-transform: uppercase; letter-spacing: .03em; }
+.ti-figs dd { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--ink-1); }
+.ti-figs .t-red dd { color: var(--bad); }
+
+/* Add action: the row's figures at the top of the popup */
+.figs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.figs > div { padding: 9px 11px; border-radius: var(--r-ctl); background: var(--primary-tint); border: 1px solid var(--line-3); display: flex; flex-direction: column; }
+.figs small { font-size: 11.5px; color: var(--ink-4); }
+.figs b { font-size: 15px; color: var(--ink-1); }
+.figs .t-red b { color: var(--bad); }
+@media (max-width: 640px) { .figs { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tray-text small { display: none; } }
+body.has-tray .stage { padding-bottom: 92px; }
+.drawer-scrim ~ [aria-live] .toast { bottom: 84px; right: 32px; }
+
+/* Small round icon button and (i) hint (Alerts toolbar). */
+.icon-mini { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line-2); background: #fff; display: inline-grid; place-items: center; cursor: pointer; color: #556068; flex: none; }
+.icon-mini:hover:not(:disabled) { border-color: var(--line); color: var(--ink); }
+.icon-mini:disabled { opacity: .55; cursor: default; }
+.icon-mini .spin { animation: spin .9s linear infinite; }
+.hint-icon { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: #6b7680; cursor: help; flex: none; }
+.hint-icon:hover, .hint-icon:focus-visible { color: var(--ink); background: rgba(0,0,0,.04); outline: none; }
+
+/* Limit status › Month-end forecast: the column the status uses is tinted. */
+.fc-table th.fc-on, .fc-table td.fc-on { background: var(--primary-tint); }
+.fc-table thead th.fc-on { color: var(--primary-d); }
+.fc-table .fc-h { display: inline-flex; align-items: center; gap: 6px; }
+.fc-table .fc-d { display: block; font-weight: 500; font-size: 12px; color: var(--ink-4); margin-top: 2px; }
+.fc-table td:first-child { color: var(--ink-3); }
+/* Limit status: the action beside the status banner. */
+.say-side { display: flex; align-items: center; gap: 10px; flex: none; align-self: center; }
+.fc-table tr.fc-sec td { background: var(--muted); color: var(--ink-4); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 6px 14px; }
+/* Two cards of one height: the left card sets it, the right one scrolls inside (Limit status: forecast | specialties). */
+.grid-2.eq { align-items: stretch; }
+.fill-card { display: flex; flex-direction: column; }
+.fill-scroll { flex: 1 1 auto; height: 0; min-height: 160px; overflow-y: auto; padding-right: 6px; margin-right: -6px; scrollbar-width: thin; }
+@media (max-width: 1200px) { .fill-scroll { height: auto; max-height: 420px; } }
+
+/* Tooltip (Tip, HintIcon): a small glass card in the app style, drawn on the page body. */
+.tip-host { display: inline-flex; }
+.tip { position: fixed; z-index: 1000; transform: translateX(-50%); width: max-content; max-width: 320px; padding: 10px 13px; border-radius: 12px;
+  background: rgba(255, 255, 255, .97); color: var(--ink-2); border: 1px solid var(--card-border); box-shadow: 0 14px 34px rgba(35, 69, 61, .16), 0 2px 6px rgba(35, 69, 61, .06);
+  backdrop-filter: blur(10px); font-size: 13px; line-height: 1.5; font-weight: 400; text-align: left; white-space: normal; pointer-events: none; animation: tip-in .14s ease-out; }
+.tip.up { transform: translate(-50%, -100%); }
+.tip b { display: block; color: var(--ink-1); font-weight: 600; margin-bottom: 2px; }
+.tip::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; border-radius: 12px 12px 0 0; background: var(--primary-soft); }
+@keyframes tip-in { from { opacity: 0; margin-top: 4px; } to { opacity: 1; margin-top: 0; } }

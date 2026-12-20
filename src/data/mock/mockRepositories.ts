@@ -117,6 +117,13 @@ export function createMockRepositories(scenario: ScenarioDef, live = false): Rep
   const operations: OperationsRepository = {
     load: () => later(clone(ops)),
     async acknowledge(id, ack) { ops = { ...ops, acks: { ...ops.acks, [id]: ack } }; },
+    async sendActionBatch(_name, items) {
+      // Mock: the actions are saved as Open, numbered like Dataverse would (AC-001…). No flow runs outside Dataverse.
+      const start = ops.actions.length;
+      const made = items.map((it, i) => clone({ ...it.action, id: "AC-" + String(start + i + 1).padStart(3, "0") }));
+      ops = { ...ops, actions: made.reverse().concat(ops.actions) };
+      return { count: items.length };
+    },
     async upsertAction(a) { ops = { ...ops, actions: ops.actions.some((x) => x.id === a.id) ? ops.actions.map((x) => (x.id === a.id ? clone(a) : x)) : [clone(a)].concat(ops.actions) }; },
     async appendActivity(entries) { ops = { ...ops, activity: clone(entries).concat(ops.activity) }; },
     async saveReschedule(item) { ops = { ...ops, resched: { ...ops.resched, [item.appointmentId]: clone(item) } }; },

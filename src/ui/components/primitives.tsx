@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ALERT_LABEL, ALERT_SEVERITY, isExpected, SAFETY, STATUS_LABEL } from "../../domain/constants";
 import { int } from "../../domain/format";
 import { SCREENS, type ScreenId } from "../../domain/permissions";
@@ -16,8 +17,8 @@ const GLYPH: Record<LimitStatus, IconName> = { green: "checkCircle", amber: "ale
 export function Chip({ tone = "muted", children, icon, sm, expected, title }: { tone?: Tone; children: ReactNode; icon?: IconName; sm?: boolean; expected?: boolean; title?: string }) {
   return <span className={`chip ${tone}${sm ? " sm" : ""}${expected ? " expected" : ""}`} title={title}>{icon && <Icon name={icon} size={13} />}{children}</span>;
 }
-export function StatusChip({ s, pre, label, sm }: { s: LimitStatus; pre?: string; label?: string; sm?: boolean }) {
-  return <Chip tone={TONE_OF[s]} icon={GLYPH[s]} sm={sm}>{pre ? pre + " " : ""}{label || STATUS_LABEL[s]}</Chip>;
+export function StatusChip({ s, pre, label, sm, title }: { s: LimitStatus; pre?: string; label?: string; sm?: boolean; title?: string }) {
+  return <Chip tone={TONE_OF[s]} icon={GLYPH[s]} sm={sm} title={title}>{pre ? pre + " " : ""}{label || STATUS_LABEL[s]}</Chip>;
 }
 /** The four alert types look different: forecast types use a dashed outline. */
 export function AlertTypeChip({ t, sm }: { t: AlertType; sm?: boolean }) {
@@ -187,3 +188,28 @@ export function Paged<T>({ rows, size = 50, children }: { rows: T[]; size?: numb
 
 /** Small helper for "x of y" figures that must never show NaN. */
 export const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
+
+/**
+ * A tooltip in the app's style, shown on hover or keyboard focus of its child. It is drawn on the page body (fixed
+ * position), so a card or table edge never cuts it; it opens below the child, or above when there is no room.
+ */
+export function Tip({ text, children, className }: { text: ReactNode; children: ReactNode; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null), [at, setAt] = useState<{ x: number; y: number; up: boolean } | null>(null);
+  const show = () => {
+    const r = ref.current?.getBoundingClientRect();
+    if (!r) return;
+    const up = r.bottom + 160 > window.innerHeight;
+    setAt({ x: Math.min(Math.max(r.left + r.width / 2, 170), window.innerWidth - 170), y: up ? r.top - 8 : r.bottom + 8, up });
+  };
+  const hide = () => setAt(null);
+  return (
+    <span ref={ref} className={"tip-host" + (className ? " " + className : "")} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
+      {children}
+      {at && createPortal(<span className={"tip" + (at.up ? " up" : "")} role="tooltip" style={{ left: at.x, top: at.y }}>{text}</span>, document.body)}
+    </span>
+  );
+}
+/** A small (i): the explanation shows on hover or keyboard focus instead of taking a line of the screen. */
+export function HintIcon({ text }: { text: string }) {
+  return <Tip text={text}><span className="hint-icon" tabIndex={0} role="img" aria-label={text}><Icon name="info" size={17} /></span></Tip>;
+}

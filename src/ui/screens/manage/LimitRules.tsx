@@ -26,8 +26,8 @@ export function LimitRules() {
   const rules = s.rules.filter((r) => (acct === "All" || r.accountId === acct) && (grp === "All" || r.group === grp) && (expired || !isExpired(r)));
   return (
     <>
-      <PageHead title="Limit rules" sub="Admin only" />
-      <Card title="Limit rules" icon="gauge" sub="One rule per account, business unit (or all) and limit group. Changes go to the Activity log."
+      <PageHead title="Limit rules" />
+      <Card title="Limit rules" icon="gauge"
         actions={<Button kind="primary" icon="plus" onClick={() => setForm(<RuleForm onClose={close} />)}>Add rule</Button>}>
         <div className="toolbar">
           <Select label="Account" value={acct} onChange={setAcct} options={[["All", "All accounts"] as [string, string]].concat(s.accounts.map((a) => [a.id, a.name] as [string, string]))} />
@@ -66,7 +66,7 @@ function LimitMatrix({ onEdit }: { onEdit: (f: (close: () => void) => ReactNode)
   const c = useData(), s = c.data.setup;
   const accts = s.accounts.filter((a) => a.active), bus = c.data.bus.filter((b) => b.active);
   return (
-    <Card title={`Limits in force on ${fmtDay(c.asof)}`} sub="One row per account and business unit. Each column is an independent limit; there is no separate OPD or ER limit." icon="grid">
+    <Card title={`Limits in force on ${fmtDay(c.asof)}`} icon="grid">
       <div className="tw"><table className="dt limit-matrix" data-limit-matrix>
         <thead><tr><th>Account</th><th>Business unit</th>{LIMIT_GROUPS.map((g) => <th key={g} className="gl">{g === "OPD_ER" ? "OPD & ER · shared limit" : `${GROUP_LABEL[g]} limit`}<small>SAR {per(g)}{g === "OPD_ER" ? " (OPD and ER counted once)" : ""}</small></th>)}</tr></thead>
         <tbody>{accts.flatMap((a) => bus.map((b) => (
@@ -89,7 +89,6 @@ function LimitMatrix({ onEdit }: { onEdit: (f: (close: () => void) => ReactNode)
           </tr>
         )))}</tbody>
       </table></div>
-      <p className="note" style={{ marginTop: 10 }}>Average = charges ÷ count. OPD & ER count unique patients across both departments in the month. INP and ICU count patient-nights in the unit. Without a rule, the combination shows No rule and raises no alerts.</p>
     </Card>
   );
 }

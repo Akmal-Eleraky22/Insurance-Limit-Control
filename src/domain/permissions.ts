@@ -14,7 +14,7 @@ import { ROLE_LABEL } from "./constants";
 import { ILC_ROLE_NAMES } from "./securityRoles";
 
 export type ScreenId =
-  | "overview" | "status" | "drill" | "alerts"
+  | "overview" | "status" | "drill" | "alerts" | "actions"
   | "rules" | "subscriptions" | "settings" | "activity" | "mapping"
   // Later phases: kept in the code, hidden in Phase 1 (shown only when Test tools turns them on).
   | "patients" | "drivers" | "portfolio" | "close"
@@ -28,9 +28,11 @@ export const SCREENS: Record<ScreenId, { title: string; group: ScreenGroup; menu
   overview: { title: "Overview", group: "Monitor" },
   status: { title: "Limit status", group: "Monitor" },
   drill: { title: "Drill-down", group: "Monitor" },
-  alerts: { title: "Alerts & actions", group: "Monitor" },
+  alerts: { title: "Alerts", group: "Monitor" },
+  actions: { title: "Actions", group: "Monitor" },
   rules: { title: "Limit rules", group: "Settings" },
-  subscriptions: { title: "Alert subscriptions", group: "Settings" },
+  // A tab of the Alerts screen (Alerts › Subscriptions), not a menu item of its own.
+  subscriptions: { title: "Alert subscriptions", group: "Monitor", menu: false },
   settings: { title: "System settings", group: "Settings" },
   activity: { title: "Activity log", group: "Settings" },
   mapping: { title: "Dotcare mapping", group: "Settings", menu: false },
@@ -50,7 +52,7 @@ export const SCREENS: Record<ScreenId, { title: string; group: ScreenGroup; menu
 /** Sidebar order: daily work first, settings after, later-phase screens (Test tools only) last. */
 export const GROUP_ORDER = ["Monitor", "Settings", "Later phases"] as const;
 
-const PHASE1: ScreenId[] = ["overview", "status", "drill", "alerts"];
+const PHASE1: ScreenId[] = ["overview", "status", "drill", "alerts", "actions"];
 const SETTINGS: ScreenId[] = ["rules", "subscriptions", "settings", "activity", "mapping"];
 const LATER_INSURANCE: ScreenId[] = ["patients", "drivers", "portfolio", "close", "flow", "scenarios", "plan", "opportunities", "execution", "learning", "advisor", "integrations"];
 const LATER_MGMT: ScreenId[] = ["drivers", "portfolio", "close", "flow", "scenarios", "plan", "execution", "learning", "advisor"];
@@ -85,7 +87,7 @@ export function rolesFor(bus: BusinessUnit[], laterPhases = false): Role[] {
 /** Display label of a role id (also for the role of a signed-in user). */
 export const roleLabel = (roleId: string) => ROLE_LABEL[roleKey(roleId)] ?? ROLE_LABEL.none;
 
-/** Alerts & actions tabs. Phase 1: Alerts and Actions only. Reschedule list and Contact Center tasks return in Phase 3. */
+/** Tabs of the Alerts screen besides Subscriptions. Actions has its own screen. Reschedule list and Contact Center tasks return in Phase 3. */
 export type AlertTab = "alerts" | "actions" | "resched" | "tasks";
 
 export interface Perms {
@@ -124,8 +126,9 @@ export function permsFor(roleId: string, laterPhases = false): Perms {
     editSetup: admin,
     flex: co && laterPhases,
     cuts: ins || co || viewer ? ["spec", "doc", "dx"] : ["spec", "dx"],
-    tabs: k === "cc" ? ["tasks"] : k === "none" ? [] : (["alerts", "actions"] as AlertTab[]).concat(laterPhases && (ins || co) ? ["resched"] : []),
-    team: co ? "OPD Coordinators" : k === "cc" ? "Contact Center" : null,
+    tabs: k === "cc" ? ["tasks"] : k === "none" ? [] : (["alerts"] as AlertTab[]).concat(laterPhases && (ins || co) ? ["resched"] : []),
+    // The owner team the role belongs to: it may update that team's actions. Admin and User are the Insurance team.
+    team: ins ? "Insurance" : co ? "OPD Coordinators" : k === "cc" ? "Contact Center" : null,
     audience: co ? "OPD Coordinators of the BU" : k === "cc" ? "Contact Center lead" : null,
     insurance: ins,
     editPlan: ins,

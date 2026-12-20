@@ -62,6 +62,10 @@
           "entitySetName": "ilc_actions",
           "logicalName": "ilc_action"
         },
+        "actionsendbatches": {
+          "entitySetName": "ilc_actionsendbatchs",
+          "logicalName": "ilc_actionsendbatch"
+        },
         "departmentgroups": {
           "entitySetName": "ilc_departmentgroups",
           "logicalName": "ilc_departmentgroup"

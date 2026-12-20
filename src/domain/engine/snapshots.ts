@@ -209,6 +209,7 @@ export function buildSnapshotModel(summary: SnapshotSummaryRow[], setup: Setup, 
       key: k, accountId, buId, group, closed: false, lines: [], first: {},
       newN, dayN: newN.map((n) => Math.max(0, n)), charge, newC: charge.slice(), retC: zero(),
       newNB: newN.slice(), newCB: charge.slice(), retCB: zero(), nights: [],
+      snaps: [...byDay.keys()].sort((a, b) => a - b),
     });
   };
   // One series for each business unit that has rows, and one for "All hospitals" (the units added together).

@@ -2,9 +2,10 @@ import { useState } from "react";
 import { fmtDay, iso } from "../../../domain/calendar";
 import { ACTION_STATUSES, CAMPAIGN_SEGMENTS, FIELD, GROUP_LABEL, valName } from "../../../domain/constants";
 import { pathText } from "../../../domain/engine/drill";
-import type { Action, ActionStatus, ActionType, LimitGroup, Scope, ScopeField } from "../../../domain/types";
+import { avg, int, signed } from "../../../domain/format";
+import type { Action, ActionFigures, ActionStatus, ActionType, LimitGroup, Scope, ScopeField } from "../../../domain/types";
 import { useData } from "../../../state/AppStore";
-import { Button, Field, Modal, Safety, Select, TextInput } from "../../components/primitives";
+import { Button, Field, Modal, Select, TextInput } from "../../components/primitives";
 import { DateInput } from "../../components/pickers";
 import { FormSummary, useFormErrors } from "../../components/validation";
 
@@ -14,6 +15,16 @@ export function actionTypesFor(types: ActionType[], scope: Scope | undefined): A
   return types.filter((t) => t.active && keys.every((k) => t.scope.includes(k)));
 }
 
+/** The figures kept with an action: the row's own (Drill-down), with the names of its specialty, doctor, diagnosis and service. */
+/** The row's figures and names, kept on the action. `businessUnit`: the unit open in the drill-down (the same snapshot rows), not the rule's. */
+function figuresOf(scope: Scope, row: ActionFigures | undefined, businessUnit: string): ActionFigures {
+  const nm = (v: string | undefined) => (v ? valName(v) : "");
+  return {
+    businessUnit, specialty: nm(scope.spec), doctor: nm(scope.doc), diagnosis: nm(scope.dx), serviceCode: scope.svc || "", service: nm(scope.svc),
+    patients: row?.patients ?? null, charge: row?.charge ?? null, average: row?.average ?? null, overUnder: row?.overUnder ?? null,
+  };
+}
+
 /** The people an action can be assigned to (enabled users, by name), "Nobody yet", and the current value if it is not in the list. */
 function assignees(people: { name: string; inactive?: boolean }[], current: string): [string, string][] {
   const names = [...new Set(people.filter((p) => !p.inactive).map((p) => p.name))];
@@ -21,7 +32,7 @@ function assignees(people: { name: string; inactive?: boolean }[], current: stri
   return [["", "Nobody yet"] as [string, string]].concat(names.map((n) => [n, n] as [string, string]));
 }
 
-export function ActionForm({ pre, onClose }: { pre: Partial<Action> & { level?: boolean }; onClose: () => void }) {
+export function ActionForm({ pre, onClose }: { pre: Partial<Action> & { level?: boolean; figures?: ActionFigures }; onClose: () => void }) {
   const c = useData();
   const accountId = pre.accountId || c.sel.accountId, buId = pre.buId || c.sel.buId, group: LimitGroup = pre.group || c.sel.group;
   const keys = Object.keys(pre.scope || {}).filter((k) => (pre.scope as Scope)[k as ScopeField] !== undefined) as ScopeField[];
@@ -41,13 +52,21 @@ export function ActionForm({ pre, onClose }: { pre: Partial<Action> & { level?: 
   const opts = (k: ScopeField) => c.scopeOptions(k, {}, { accountId, group });
   const save = () => {
     if (!v.check() || !t) return;
-    c.addAction({ alertId: pre.alertId || null, accountId, buId, group, type: t!.name, owner: t!.owner, scope: f.scope, direction: f.direction, segment: t!.segment ? f.segment : "", assigned: f.assigned.trim(), due: f.due });
-    if (c.screen === "alerts") c.setAlertTab("actions");
+    // Not saved yet: the action goes on the list, and "Send all actions" sends the whole list as one batch.
+    c.queueAction({ alertId: pre.alertId || null, accountId, buId, group, type: t!.name, owner: t!.owner, scope: f.scope, direction: f.direction, segment: t!.segment ? f.segment : "", assigned: f.assigned.trim(), due: f.due }, figuresOf(f.scope, pre.figures, c.names.bu(buId)));
     onClose();
   };
+  const fig = pre.figures;
   return (
-    <Modal title="Create action" icon="target" sub={<>{c.names.account(accountId)} · {c.names.bu(buId)} · {GROUP_LABEL[group]}{pre.level && <b> · {pathText(pre.scope, valName)}</b>}{pre.alertId && ` · from alert ${pre.alertId}`}</>} onClose={onClose} status="New action" foot={<Button kind="primary" onClick={save}>Create action</Button>}>
-      <Safety />
+    <Modal title="Add action" icon="target" sub={<>{c.names.account(accountId)} · {c.names.bu(buId)} · {GROUP_LABEL[group]}{pre.level && <b> · {pathText(pre.scope, valName)}</b>}{pre.alertId && ` · from alert ${pre.alertId}`}</>} onClose={onClose} status={c.pending.length ? `${c.pending.length} already on your list` : undefined} foot={<Button kind="primary" icon="plus" onClick={save}>Add to list</Button>}>
+      {fig && (fig.charge != null || fig.patients != null) && (
+        <div className="figs" aria-label="Figures of this row">
+          <div><small>Patients</small><b>{int(fig.patients)}</b></div>
+          <div><small>Charge (SAR)</small><b>{int(fig.charge)}</b></div>
+          <div><small>Average</small><b>{avg(fig.average)}</b></div>
+          <div className={fig.overUnder != null && fig.overUnder > 0 ? "t-red" : ""}><small>Over / under (SAR)</small><b>{signed(fig.overUnder)}</b></div>
+        </div>
+      )}
       <FormSummary v={v} />
       <div className="fg">
         <Select wide label="Action type" value={f.type} onChange={setType} options={types.map((q) => [q.id, q.name] as [string, string])} error={!t ? "No action type in Setup allows this level. Ask the Insurance Admin to add one in Settings › Action types." : undefined} />
@@ -58,7 +77,6 @@ export function ActionForm({ pre, onClose }: { pre: Partial<Action> & { level?: 
         <Select label="Assigned to (optional)" value={f.assigned} onChange={(v) => setF({ ...f, assigned: v })} options={assignees(c.people, f.assigned)} />
         <DateInput label="Due date" value={f.due} onChange={(x) => setF({ ...f, due: x })} min={iso(c.today)} today={iso(c.today)} {...v.f("due")} />
       </div>
-      {f.direction === "Increase" && <p className="note">Campaigns go only to patients with a genuine care need.</p>}
     </Modal>
   );
 }
@@ -68,7 +86,6 @@ export function ActionUpdate({ a, onClose }: { a: Action; onClose: () => void })
   const [status, setS] = useState<ActionStatus>(a.status), [note, setN] = useState(a.note), [who, setW] = useState(a.assigned);
   return (
     <Modal title={`Update ${a.id}`} sub={a.type} onClose={onClose} foot={<Button kind="primary" onClick={() => { c.updateAction(a.id, { status, note: note.trim(), assigned: who.trim() }); onClose(); }}>Save</Button>}>
-      <Safety />
       <Field label="Status"><div className="qchips">{ACTION_STATUSES.map((s) => <button key={s} type="button" className="qchip" aria-pressed={s === status} onClick={() => setS(s)}>{s}</button>)}</div></Field>
       {c.perms.createAction && <Select label="Assigned to" value={who} onChange={setW} options={assignees(c.people, who)} />}
       <Field label="Outcome note" float filled={note !== ""}><textarea className="textarea" aria-label="Outcome note" rows={3} value={note} onChange={(e) => setN(e.target.value)} /></Field>

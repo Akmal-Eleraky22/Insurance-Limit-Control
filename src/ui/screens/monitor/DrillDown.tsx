@@ -6,15 +6,18 @@ import { cut, fieldValue, filterLines, level, pathText, rowStatus, sameScope, to
 import { worse } from "../../../domain/engine/limits";
 import { VT_LABEL, type ResolvedLine, type VT } from "../../../domain/engine/readModel";
 import { avg, int, pct, sar, signed } from "../../../domain/format";
-import type { LimitStatus, Scope, ScopeField } from "../../../domain/types";
+import type { ActionFigures, LimitStatus, Scope, ScopeField } from "../../../domain/types";
 import { actionTypesFor } from "../act/ActionForms";
 import { DateRangeInput } from "../../components/pickers";
 import { useData } from "../../../state/AppStore";
-import { Button, Card, Check, Chip, Empty, Field, LevelChip, PageHead, Safety, SearchBox, Segmented } from "../../components/primitives";
+import { Button, Card, Check, Chip, Empty, Field, HintIcon, LevelChip, PageHead, SearchBox, Segmented } from "../../components/primitives";
 import { KeyStrip, NoRule, NoSource } from "./common";
 import { detailCut, detailTotals, filterDetails, roundingTolerance, type DetailCutRow, type DetailLine } from "../../../domain/engine/snapshots";
 
 interface Row { r: CutRow; k: ScopeField; kid?: ScopeField; depth: number; id: string; scope: Scope; s: LimitStatus; red: number; amber: number; kids: number }
+/** The row's figures, kept with an action chosen on it (names are added by the action form from the row's scope). */
+const rowFigures = (patients: number | null, charge: number | null, average: number | null, overUnder: number | null): ActionFigures =>
+  ({ businessUnit: "", specialty: "", doctor: "", diagnosis: "", serviceCode: "", service: "", patients, charge, average, overUnder });
 const PLURAL: Record<string, [string, string]> = { doc: ["doctor", "doctors"], dx: ["diagnosis", "diagnoses"], spec: ["specialty", "specialties"] };
 
 /** Drill-down: patient-level lines, or on SQL snapshot data the details of the as-of DataDate. */
@@ -52,7 +55,7 @@ function PatientDrill() {
     walk(lines, 0, {}, "");
     return out;
   }, [lines, view, open, L, vt, c.rule, min, q, cuts.join()]);
-  const head = <PageHead title="Drill-down" sub={c.title} />;
+  const head = <PageHead title="Drill-down" />;
   if (!c.rule || !c.m) return <>{head}<NoRule /></>;
   // The alert popup shows the row's month-to-date status as of the as-of day: the figures the alert engine uses, whatever days the table is filtered to.
   const alertOn = (x: Row, nm: string) => {
@@ -93,7 +96,6 @@ function PatientDrill() {
             {Object.keys(open).length > 0 && <Button onClick={() => c.setDrill({ open: {} })}>Close all</Button>}
           </div>
         </div>
-        <Safety />
         <div style={{ display: "flex", alignItems: "flex-start", gap: 12, margin: "10px 0", flexWrap: "wrap" }}><p className="note" style={{ flex: "1 1 420px" }}>{vt ? `Charge for ${VT_LABEL[vt]} visits only. One limit covers OPD and ER together, so no status is shown here.` : "Open a row to see the level below it. Status compares the row's average with the limit. A row above the limit is a place to look, not a breach: the limit applies to the whole account."}</p>
           {opd && !vt && <label className="check" style={{ marginLeft: "auto" }}><input type="checkbox" role="switch" aria-label="Show split by visit type" checked={split} onChange={(e) => setSplit(e.target.checked)} />Show split by visit type (OPD examination, follow-up, ER)</label>}</div>
         {!rows.length ? <Empty title={q ? "No rows match the search" : "No charges for these days"} /> : (
@@ -112,7 +114,7 @@ function PatientDrill() {
                         <button type="button" className="link" onClick={() => c.go("patients")?.set("origin", {
                           key: c.key, name: nm, filter: { scope: x.scope, from: f.from, to: f.to, vt }
                         })}>Patients</button>}
-                      {(na > 0 || nw > 0) && <span className="marks">{na > 0 && <button type="button" className="chip brand sm" onClick={() => { c.setAlertTab("actions"); c.go("alerts"); }}>{na} {na === 1 ? "action" : "actions"}</button>}{nw > 0 && <button type="button" className="chip brand sm" onClick={() => c.perms.editSetup ? c.go("subscriptions") : (c.setAlertTab("alerts"), c.go("alerts"))}>Subscription on</button>}</span>}
+                      {(na > 0 || nw > 0) && <span className="marks">{na > 0 && <button type="button" className="chip brand sm" onClick={() => c.go("actions")}>{na} {na === 1 ? "action" : "actions"}</button>}{nw > 0 && <button type="button" className="chip brand sm" onClick={() => c.perms.editSetup ? c.go("subscriptions") : (c.setAlertTab("alerts"), c.go("alerts"))}>Subscription on</button>}</span>}
                     </div></div></td>
                   {!vt && <td><LevelChip s={x.s} nights={nights} /></td>}
                   <td className="n">{int(r.n)}</td>
@@ -120,7 +122,7 @@ function PatientDrill() {
                   <td className={"n" + (showSplit ? " gl" : "")}><b>{int(r.charge)}</b></td><td className="n">{avg(r.avg)}</td>
                   {!vt && <td className={"n " + (r.contribution > 0 ? "t-red" : "")}><b>{signed(r.contribution)}</b></td>}
                   {c.perms.createAction && <td><div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-                    <Button size="xs" disabled={miss || !canAct(x.scope)} title={miss ? "The value is missing in the feed" : !canAct(x.scope) ? "No action type allows this level" : undefined} aria-label={"Create action for " + nm} onClick={() => c.setActionDraft({ scope: x.scope, level: true, direction: vt ? "" : r.contribution > 0 && hot ? "Decrease" : "" })}>Action</Button>
+                    <Button size="xs" disabled={miss || !canAct(x.scope)} title={miss ? "The value is missing in the feed" : !canAct(x.scope) ? "No action type allows this level" : undefined} aria-label={"Create action for " + nm} onClick={() => c.setActionDraft({ scope: x.scope, level: true, direction: vt ? "" : r.contribution > 0 && hot ? "Decrease" : "", figures: rowFigures(r.n, r.charge, r.avg, vt ? null : r.contribution) })}>Action</Button>
                     {c.perms.editSetup && <Button size="xs" disabled={miss} title={miss ? "The value is missing in the feed" : "Put an alert on this row"} aria-label={"Subscribe to alerts for " + nm} onClick={() => alertOn(x, nm)}>Alert</Button>}
                   </div></td>}
                 </tr>
@@ -130,7 +132,7 @@ function PatientDrill() {
           </table></div>
         )}
         <div className="recon">
-          {!q && <Check ok={Math.round(sumC) === Math.round(tot.C) && (!opd || Math.round(tot.byVt.E.c + tot.byVt.F.c + tot.byVt.R.c) === Math.round(tot.C))}>the rows add up to the total charge</Check>}
+          {!q && !(Math.round(sumC) === Math.round(tot.C) && (!opd || Math.round(tot.byVt.E.c + tot.byVt.F.c + tot.byVt.R.c) === Math.round(tot.C))) && <Check ok={false}>the rows add up to the total charge</Check>}
           {opd && !vt && <span><Chip tone="brand" sm>Counted once</Chip> {int(tot.bothOpdEr)} patients visited both OPD and ER in these days. Each counts once in the total of {int(tot.N)} unique patients, so the visit-type columns add up to more than the total.</span>}
           <span className="note">Patients can add up to more than the total, because one patient can appear in several rows. {!vt && `A row needs at least ${min} ${w} to get a status.`}</span>
         </div>
@@ -176,7 +178,7 @@ function SnapshotDrill() {
     walk(lines, 0, {}, "");
     return out;
   }, [lines, view, open, L, c.rule, min, q, cuts.join()]);
-  const head = <PageHead title="Drill-down" sub={c.title} />;
+  const head = <PageHead title="Drill-down" />;
   if (c.noSource(g)) return <>{head}<NoSource /></>;
   if (!c.rule || !c.m) return <>{head}<NoRule /></>;
   const hot = RANK[worse(c.m.status, c.m.projStatus)] > 0;
@@ -198,7 +200,7 @@ function SnapshotDrill() {
       <p className="note" data-snapshot-date={c.detail.date || ""} style={{ margin: "0 0 10px" }}>
         {c.detail.loading ? "Loading the details…" : c.detail.error ? <span className="t-red">The details could not be loaded: {c.detail.error}</span>
           : !c.detail.date ? "There is no snapshot on or before this day."
-          : <>Details of the SQL snapshot of <b>{dateText}</b>{sameDay ? "" : ` (the latest snapshot on or before ${fmtDay(c.asof)})`} · {int(all.length)} rows for this limit.</>}
+          : sameDay ? null : <>No snapshot on {fmtDay(c.asof)}: showing the latest one, <b>{dateText}</b>.</>}
       </p>
       {opd && (
         <div className="vts" role="group" aria-label="Medical department">
@@ -209,10 +211,10 @@ function SnapshotDrill() {
         <div className="toolbar">
           <Field label="Start from" float="fixed"><Segmented label="Start from" value={view} onChange={(v) => c.setDrill({ view: v, open: {} })} options={cuts.map((k) => [k, FIELD[k]] as [ScopeField, string])} /></Field>
           <SearchBox value={f.q} onChange={(v) => c.setDrill({ q: v })} placeholder={`Search ${levels.map((k) => FIELD[k].toLowerCase()).join(", ")}`} />
-          <div className="grow" style={{ display: "flex", gap: 8 }}>{Object.keys(open).length > 0 && <Button onClick={() => c.setDrill({ open: {} })}>Close all</Button>}</div>
+          <div className="grow" style={{ display: "flex", gap: 8, alignItems: "center" }}>{Object.keys(open).length > 0 && <Button onClick={() => c.setDrill({ open: {} })}>Close all</Button>}
+            <HintIcon text="Patients, average and status show only on rows of one doctor and one service: above that, one patient can be in several rows. A row above the limit is a place to look, not a breach." />
+          </div>
         </div>
-        <Safety />
-        <p className="note" style={{ margin: "10px 0" }}>Charge adds up at every level. Patients, average and status are exact only for a row that is one SQL row (one doctor and one service{opd ? " in Outpatient or ER" : ""}). Above that, one patient can appear in several rows, so those cells are left empty. The limit applies to the whole account; a row above it is a place to look, not a breach.</p>
         {c.detail.loading ? <Empty title="Loading the details…" /> : !rows.length ? <Empty title={q ? "No rows match the search" : "No detail rows for this limit on this date"} /> : (
           <div className="tw sticky-first"><table className="dt" data-drill={view} data-source="snapshot"><thead>
             <tr><th>{levels.map((k) => FIELD[k]).join(" › ")}</th><th>Status</th><th className="n">Patients</th><th className="n">Charge (SAR)</th><th className="n">Share</th><th className="n">Average</th><th className="n">Over / under (SAR)</th>{c.perms.createAction && <th></th>}</tr>
@@ -224,7 +226,7 @@ function SnapshotDrill() {
                   <td><div className="tn" style={{ paddingLeft: x.depth * 26 }}>
                     {x.kid ? <button type="button" className="tog" aria-expanded={!!open[x.id]} aria-label={(open[x.id] ? "Close " : "Open ") + valName(r.v)} onClick={() => toggle(x)}>{open[x.id] || (q && x.depth === 0) ? "−" : "+"}</button> : <span className="tog off" />}
                     <div><b>{valName(r.v)}</b>{x.kids > 0 && <small>{x.kids} {SNAP_PLURAL[x.kid!]?.[x.kids === 1 ? 0 : 1] || "rows"} · {int(r.rows)} rows</small>}
-                      {(na > 0 || nw > 0) && <span className="marks">{na > 0 && <button type="button" className="chip brand sm" onClick={() => { c.setAlertTab("actions"); c.go("alerts"); }}>{na} {na === 1 ? "action" : "actions"}</button>}{nw > 0 && <button type="button" className="chip brand sm" onClick={() => c.perms.editSetup ? c.go("subscriptions") : (c.setAlertTab("alerts"), c.go("alerts"))}>Subscription on</button>}</span>}
+                      {(na > 0 || nw > 0) && <span className="marks">{na > 0 && <button type="button" className="chip brand sm" onClick={() => c.go("actions")}>{na} {na === 1 ? "action" : "actions"}</button>}{nw > 0 && <button type="button" className="chip brand sm" onClick={() => c.perms.editSetup ? c.go("subscriptions") : (c.setAlertTab("alerts"), c.go("alerts"))}>Subscription on</button>}</span>}
                     </div></div></td>
                   <td>{r.exact ? <LevelChip s={x.s} nights={false} /> : <span className="note">—</span>}</td>
                   <td className="n">{r.exact ? int(r.n) : <span className="note" title="Not shown: one patient can be in several of these rows">—</span>}</td>
@@ -233,8 +235,8 @@ function SnapshotDrill() {
                   <td className="n">{r.exact ? avg(r.avg) : "—"}</td>
                   <td className={"n " + (r.contribution != null && r.contribution > 0 ? "t-red" : "")}>{r.contribution == null ? "—" : <b>{signed(r.contribution)}</b>}</td>
                   {c.perms.createAction && <td><div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-                    <Button size="xs" disabled={miss || !canAct(x.scope)} title={miss ? "The value is missing in the source" : !canAct(x.scope) ? "No action type allows this level" : undefined} aria-label={"Create action for " + nm} onClick={() => c.setActionDraft({ scope: x.scope, level: true, direction: r.contribution != null && r.contribution > 0 && hot ? "Decrease" : "" })}>Action</Button>
-                    {c.perms.editSetup && <Button size="xs" disabled={miss} title={miss ? "The value is missing in the source" : "Put an alert on this row"} aria-label={"Subscribe to alerts for " + nm} onClick={() => alertOn(x, nm)}>Alert</Button>}
+                    <Button size="xs" disabled={miss || !canAct(x.scope)} title={miss ? "The value is missing in the source" : !canAct(x.scope) ? "No action type allows this level" : undefined} aria-label={"Create action for " + nm} onClick={() => c.setActionDraft({ scope: x.scope, level: true, direction: r.contribution != null && r.contribution > 0 && hot ? "Decrease" : "", figures: rowFigures(r.exact ? r.n : null, r.charge, r.exact ? r.avg : null, r.contribution ?? null) })}>Action</Button>
+                    {c.perms.editSetup && <Button size="xs" disabled={miss || !r.exact} title={miss ? "The value is missing in the source" : !r.exact ? "No alert here yet: this row has no exact average (one patient can be in several of its rows). Put the alert on a service under it." : "Put an alert on this row"} aria-label={"Subscribe to alerts for " + nm} onClick={() => alertOn(x, nm)}>Alert</Button>}
                   </div></td>}
                 </tr>
               );
@@ -243,9 +245,9 @@ function SnapshotDrill() {
           </table></div>
         )}
         <div className="recon">
-          {!q && rows.length > 0 && <Check ok={Math.round(sumC) === Math.round(shown)}>the rows add up to the total charge of the details</Check>}
-          {!vt && sameDay && c.detail.lines.length > 0 && (() => { const gap = tot.charge - c.m.C, fits = Math.abs(gap) <= roundingTolerance(c.detail.lines.length); return <Check ok={fits}>the details add up to the summary charge ({sar(c.m.C)}){Math.abs(gap) < 1 ? "" : fits ? `, within rounding: the details give ${sar(tot.charge)}` : `: the details give ${sar(tot.charge)}`}</Check>; })()}
-          <span className="note">Total patients and average are the SQL summary (each patient counted once). A row needs at least {min} patients to get a status.</span>
+          {!q && rows.length > 0 && Math.round(sumC) !== Math.round(shown) && <Check ok={false}>the rows add up to the total charge of the details</Check>}
+          {!vt && sameDay && c.detail.lines.length > 0 && (() => { const gap = tot.charge - c.m.C, fits = Math.abs(gap) <= roundingTolerance(c.detail.lines.length); return fits ? null : <Check ok={false}>the details add up to the summary charge ({sar(c.m.C)}){Math.abs(gap) < 1 ? "" : fits ? `, within rounding: the details give ${sar(tot.charge)}` : `: the details give ${sar(tot.charge)}`}</Check>; })()}
+          <span className="note">A row needs at least {min} patients to get a status.</span>
         </div>
       </Card>
     </>

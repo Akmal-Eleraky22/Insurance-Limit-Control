@@ -64,7 +64,7 @@ export function TrendChart({ rows, limits, unitLabel }: { rows: DayRow[]; limits
 /** Charge or count per day, rush days marked (LIM-F-13). */
 export function DayBars({ rows, mode, unitLabel, onDay }: { rows: DayRow[]; mode: "n" | "charge"; unitLabel: string; onDay?: (d: number) => void }) {
   const [box, w] = useWidth(), [h, setH] = useState<number | null>(null), L = 62, R = 8, T = 22, B = 28, H = 230;
-  const get = (r: DayRow) => (mode === "n" ? r.n : Math.max(0, r.charge));
+  const get = (r: DayRow) => (!r.known ? 0 : mode === "n" ? r.n : Math.max(0, r.charge));
   const hi = Math.max(1, ...rows.map(get)) * 1.05, ticks = ticksFor(0, hi);
   const n = Math.max(7, rows.length), slot = (w - L - R) / n, bw = Math.min(34, slot * 0.68), Y = (v: number) => T + ((hi - v) / hi) * (H - T - B);
   const hr = h ? rows[h - 1] : null;
@@ -84,7 +84,7 @@ export function DayBars({ rows, mode, unitLabel, onDay }: { rows: DayRow[]; mode
           );
         })}
       </svg>
-      {hr && <div className="ctip" style={{ left: h! > n / 2 ? undefined : L + slot * h!, right: h! > n / 2 ? w - L - slot * (h! - 1) : undefined, top: 20 }}><b>{fmtDay(h!)}</b>{unitLabel}: {int(hr.n)}<br />Charge: {sar(hr.charge)}<br />Average that day: {avg(hr.avg)}{hr.rush && <><br />Busy day: {Math.round((hr.ratio || 0) * 100)}% of usual volume</>}</div>}
+      {hr && <div className="ctip" style={{ left: h! > n / 2 ? undefined : L + slot * h!, right: h! > n / 2 ? w - L - slot * (h! - 1) : undefined, top: 20 }}><b>{fmtDay(h!)}</b>{!hr.known ? <>No daily figure: needs a snapshot on this day and the day before.</> : <>{unitLabel}: {int(hr.n)}<br />Charge: {sar(hr.charge)}<br />Average that day: {avg(hr.avg)}</>}{hr.rush && <><br />Busy day: {Math.round((hr.ratio || 0) * 100)}% of usual volume</>}</div>}
     </div>
   );
 }
@@ -124,12 +124,19 @@ export function PushBars({ rows, onPick }: { rows: { v: string; label: string; c
 }
 
 /** Monthly charge against the limit total with the forecast dashed (Synapse V7 trend). */
-export function CeilingChart({ actual, forecast, day }: { actual: { c: number; cap: number }[]; forecast: { c: number; cap: number }[]; day: number }) {
+type CPoint = { c: number; cap: number; ok?: boolean };
+/**
+ * Cumulative charge against the limit total. Points with ok === false (no snapshot that day) are not drawn.
+ * `forecast2`: a second forecast, dotted; `labels` names the two forecasts in the legend.
+ */
+export function CeilingChart({ actual, forecast, forecast2, labels, day }: { actual: CPoint[]; forecast: CPoint[]; forecast2?: CPoint[]; labels?: [string, string]; day: number }) {
   const [box, w] = useWidth(), H = 240, L = 56, R = 16, T = 12, B = 28;
-  const all = actual.concat(forecast), max = Math.max(1, ...all.flatMap((p) => [p.c, p.cap])) * 1.08, n = all.length;
+  const seen = actual.filter((p) => p.ok !== false);
+  const all = seen.concat(forecast, forecast2 || []), max = Math.max(1, ...all.flatMap((p) => [p.c, p.cap])) * 1.08, n = actual.length + Math.max(forecast.length, forecast2?.length || 0);
   const X = (i: number) => L + (i / Math.max(1, n - 1)) * (w - L - R), Y = (v: number) => T + ((max - v) / max) * (H - T - B);
-  const path = (pts: { c: number; cap: number }[], k: "c" | "cap", off: number) => pts.map((p, i) => (i ? "L" : "M") + X(i + off) + "," + Y(p[k])).join(" ");
-  const fc = [actual[actual.length - 1]].concat(forecast);
+  const path = (pts: CPoint[], k: "c" | "cap", off: number) => { let pen = false; return pts.map((p, i) => { if (p.ok === false) { pen = false; return ""; } const s = (pen ? "L" : "M") + X(i + off) + "," + Y(p[k]); pen = true; return s; }).join(" "); };
+  const fc = [actual[actual.length - 1]].concat(forecast), fc2 = forecast2 ? [actual[actual.length - 1]].concat(forecast2) : [];
+  const dots = actual.map((p, i) => ({ p, i })).filter(({ p }, i) => p.ok !== false && (actual[i - 1]?.ok === false || i === 0) && (actual[i + 1]?.ok === false || i === actual.length - 1));
   return (
     <div className="chart" ref={box}>
       <svg width={w} height={H} role="img" aria-label="Cumulative charge against the limit total, forecast dashed">
@@ -137,10 +144,12 @@ export function CeilingChart({ actual, forecast, day }: { actual: { c: number; c
         {[1, 7, 14, 21, n].filter((d) => d <= n).map((d) => <text key={d} x={X(d - 1)} y={H - 8} textAnchor="middle" fontSize="11.5" fill={C.axis}>{shortDay(d)}</text>)}
         <path d={path(actual, "cap", 0)} fill="none" stroke={C.ceiling} strokeWidth="2.4" />
         <path d={path(actual, "c", 0)} fill="none" stroke={C.primary} strokeWidth="2.4" />
+        {dots.map(({ p, i }) => <g key={i}><circle cx={X(i)} cy={Y(p.cap)} r="3.5" fill={C.ceiling} /><circle cx={X(i)} cy={Y(p.c)} r="3.5" fill={C.primary} /></g>)}
         {forecast.length > 0 && <><path d={path(fc, "cap", actual.length - 1)} fill="none" stroke={C.ceiling} strokeWidth="2" strokeDasharray="6 5" /><path d={path(fc, "c", actual.length - 1)} fill="none" stroke={C.primary} strokeWidth="2" strokeDasharray="6 5" /></>}
+        {fc2.length > 1 && <><path d={path(fc2, "cap", actual.length - 1)} fill="none" stroke={C.ceiling} strokeWidth="1.6" strokeDasharray="1.5 4" strokeLinecap="round" opacity=".8" /><path d={path(fc2, "c", actual.length - 1)} fill="none" stroke={C.primary} strokeWidth="1.6" strokeDasharray="1.5 4" strokeLinecap="round" opacity=".8" /></>}
         <line x1={X(day - 1)} x2={X(day - 1)} y1={T} y2={H - B} stroke="#cbd5e1" strokeDasharray="3 4" />
       </svg>
-      <div className="legend"><span><i style={{ background: C.primary }} />Charge</span><span><i style={{ background: C.ceiling }} />Limit total (count × limit)</span><span>Dashed: forecast</span></div>
+      <div className="legend"><span><i style={{ background: C.primary }} />Charge</span><span><i style={{ background: C.ceiling }} />Limit total (count × limit)</span>{labels ? <><span>Dashed: {labels[0]}</span>{fc2.length > 1 && <span>Dotted: {labels[1]}</span>}</> : <span>Dashed: forecast</span>}</div>
     </div>
   );
 }

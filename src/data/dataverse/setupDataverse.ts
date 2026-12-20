@@ -53,6 +53,8 @@ const ACCOUNT_FILTER = LIVE_ACCOUNT_NAMES.map((n) => `cr301_acccountname eq '${n
 
 /** The old text code of "all business units" in ilc_businessunitcode. It is only read (such a rule counts as all business units). */
 export const ALL_BUSINESS_UNITS_CODE = "ALL";
+/** Old codes that mean all business units: "ALL", and "bu-source" ("All hospitals", written by earlier versions of the app). */
+const ALL_CODES = [ALL_BUSINESS_UNITS_CODE, "BU-SOURCE"];
 
 /** A new row: lookups that are empty are simply not sent (an update sends null to clear one). */
 const withoutEmptyLookups = <T extends object>(fields: T): T => Object.fromEntries(Object.entries(fields).filter(([k, v]) => !(k.endsWith("@odata.bind") && v == null))) as T;
@@ -124,7 +126,7 @@ export class DataverseSetupRepository implements SetupRepository {
     ruleRows.forEach((r) => {
       const id = this.ruleIds.show(r.ilc_limitruleid, r.ilc_limitrulename);
       const group = RULE_GROUP.value(r.ilc_limitgroup), buId = r._ilc_businessunit_value || "All", legacyCode = text(r.ilc_businessunitcode).trim(), from = dateOnly(r.ilc_effectivefrom), accountId = r._ilc_account_value || "";
-      const missing = [!group && "Limit group", !r._ilc_businessunit_value && !!legacyCode && legacyCode.toUpperCase() !== ALL_BUSINESS_UNITS_CODE && `a business unit (the old code ${legacyCode} is no longer used)`, !from && "Valid from", !(num(r.ilc_limitamount) > 0) && "Limit", !accountId && "Account", accountId && !accountIds.has(accountId) && `a loaded account (the app loads only ${LIVE_ACCOUNT_NAMES.join(", ")} for now)`].filter(Boolean);
+      const missing = [!group && "Limit group", !r._ilc_businessunit_value && !!legacyCode && !ALL_CODES.includes(legacyCode.toUpperCase()) && `a business unit (the old code ${legacyCode} is no longer used)`, !from && "Valid from", !(num(r.ilc_limitamount) > 0) && "Limit", !accountId && "Account", accountId && !accountIds.has(accountId) && `a loaded account (the app loads only ${LIVE_ACCOUNT_NAMES.join(", ")} for now)`].filter(Boolean);
       if (missing.length || !group || !from) { notes.push(`Limit rule ${id} is not shown: ${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} missing.`); return; }
       rules.push({
         id, accountId, buId, group, limit: num(r.ilc_limitamount),

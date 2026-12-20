@@ -24,8 +24,8 @@ export function ActivityLog() {
     && (!q || `${a.record} ${a.user} ${a.recordType} ${a.note}`.toLowerCase().includes(q.trim().toLowerCase())));
   return (
     <>
-      <PageHead title="Activity log" sub="Admin only" />
-      <Card title="Activity log" icon="doc" sub="Every change, alert, acknowledgement, action and message, newest first. Read only: nobody can edit or delete a row.">
+      <PageHead title="Activity log" />
+      <Card title="Activity log" icon="doc">
         <div className="toolbar">
           <Select label="Event type" value={ev} onChange={(v) => { setEv(v as ActivityEvent | "All"); setN(50); }} options={[["All", "All events"] as [string, string]].concat(EVENTS.map((e) => [e, e] as [string, string]))} />
           <DateInput label="Day" value={day === null ? "" : iso(day)} emptyText="All days" clearable min={iso(1)} max={iso(last)} today={iso(c.today)}

@@ -52,6 +52,12 @@ export interface RuleIndex {
   retCB: number[];
   /** INP / ICU only: night stays and per-stay summary. */
   nights: NightStay[];
+  /**
+   * SQL snapshots only: the days that have a snapshot, ascending. A day has a real daily figure only when it and the day
+   * before both have one (the difference of the two). Other days in the arrays above are spread evenly and are not shown
+   * as daily figures, nor used for the 7-day pace.
+   */
+  snaps?: number[];
 }
 
 export interface DataQuality {

@@ -426,6 +426,35 @@ export interface Acknowledgement {
 
 export type ActionStatus = "Open" | "Acknowledged" | "In progress" | "Done" | "Not feasible";
 
+/**
+ * The figures of the row an action was chosen on, kept with the action so a later report shows why it was taken
+ * (Dataverse: the snapshot columns on Action). Empty when the action was not chosen on a row (Limit status, an alert).
+ */
+export interface ActionFigures {
+  /** The business unit open in the drill-down when the action was added (the snapshot rows' unit), e.g. "AHJ" or "All hospitals". */
+  businessUnit: string;
+  specialty: string;
+  doctor: string;
+  diagnosis: string;
+  serviceCode: string;
+  service: string;
+  patients: number | null;
+  charge: number | null;
+  average: number | null;
+  overUnder: number | null;
+}
+
+/** An action that was chosen but not sent yet. "Send all actions" sends the whole list as one batch. */
+export interface PendingAction {
+  key: string;
+  action: Omit<Action, "id" | "status" | "note" | "createdDay" | "before" | "history">;
+  figures: ActionFigures;
+  /** "Bupa · AHJ · OPD & ER" and "Emergency › Dr. Zeyad", for the list. */
+  where: string;
+  path: string;
+  addedAt: string;
+}
+
 export interface Action {
   id: string;
   /** The limit rule in force when the action was created (Dataverse: Limit rule link). Set by the store. */

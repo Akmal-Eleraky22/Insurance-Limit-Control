@@ -13,12 +13,12 @@ import { Patients } from "./ui/screens/monitor/Patients";
 import { Drivers } from "./ui/screens/monitor/Drivers";
 import { Portfolio } from "./ui/screens/monitor/Portfolio";
 import { MonthClose } from "./ui/screens/monitor/MonthClose";
-import { Alerts } from "./ui/screens/act/Alerts";
+import { Actions, Alerts } from "./ui/screens/act/Alerts";
 import { ActionForm } from "./ui/screens/act/ActionForms";
+import { ActionTray } from "./ui/screens/act/ActionTray";
 import { ActionCenter, Execution, Opportunities, Scenarios } from "./ui/screens/plan/Planning";
 import { Advisor, DecisionFlow, Learning } from "./ui/screens/plan/Insight";
 import { LimitRules } from "./ui/screens/manage/LimitRules";
-import { Subscriptions } from "./ui/screens/manage/Subscriptions";
 import { RowAlertForm } from "./ui/screens/monitor/RowAlertForm";
 import { SystemSettings } from "./ui/screens/manage/SystemSettings";
 import { ActivityLog } from "./ui/screens/manage/ActivityLog";
@@ -26,8 +26,8 @@ import { Mapping } from "./ui/screens/manage/Mapping";
 import { Integrations } from "./ui/screens/manage/Integrations";
 
 const SCREEN: Record<ScreenId, ComponentType> = {
-  overview: Overview, status: LimitStatus, drill: DrillDown, alerts: Alerts,
-  rules: LimitRules, subscriptions: Subscriptions, settings: SystemSettings, activity: ActivityLog, mapping: Mapping,
+  overview: Overview, status: LimitStatus, drill: DrillDown, alerts: Alerts, actions: Actions,
+  rules: LimitRules, subscriptions: Alerts, settings: SystemSettings, activity: ActivityLog, mapping: Mapping,
   patients: Patients, drivers: Drivers, portfolio: Portfolio, close: MonthClose,
   flow: DecisionFlow, scenarios: Scenarios, plan: ActionCenter, opportunities: Opportunities, execution: Execution, learning: Learning, advisor: Advisor,
   integrations: Integrations,
@@ -81,6 +81,7 @@ function Root() {
     <>
       <Shell><ErrorBoundary key={c.entry}><V key={`${c.scenario.id}-${screen}`} /></ErrorBoundary></Shell>
       {c.actionDraft && <ActionForm pre={c.actionDraft} onClose={() => c.setActionDraft(null)} />}
+      <ActionTray />
       {c.subscriptionDraft && <RowAlertForm draft={c.subscriptionDraft} onClose={() => c.setSubscriptionDraft(null)} />}
       <div aria-live="polite">{c.toast && <div className="toast" role="status"><Icon name="checkCircle" size={18} /><span>{c.toast}</span></div>}</div>
     </>

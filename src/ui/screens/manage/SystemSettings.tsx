@@ -8,7 +8,7 @@ import { useData, useViewState, type SetupOp } from "../../../state/AppStore";
 import { Icon, type IconName } from "../../icons";
 import { Button, Card, Chip, Empty, Kpi, PageHead, SearchBox, Select } from "../../components/primitives";
 import { LIVE_ACCOUNT_NAMES } from "../../../config/accounts";
-import { AccountForm, BuMappingForm, C1Form, CareUnitForm, DepartmentMappingForm, PlanningForm, SETTING_LABEL, SettingForm, ThresholdForm, TypeForm, type SettingKey } from "./SetupForms";
+import { AccountForm, BuMappingForm, C1Form, CareUnitForm, DepartmentMappingForm, PlanningForm, SETTING_LABEL, SettingForm, ThresholdForm, TypeForm } from "./SetupForms";
 
 const per = (g: LimitGroup) => (GROUP_UNIT[g] === "night" ? "per patient-night" : "per unique patient");
 
@@ -36,7 +36,6 @@ function SettingsHome() {
   const rows: [string, ReactNode, (() => void) | null][] = [
     [SETTING_LABEL.levelMin, g.levelMin, () => setForm(<SettingForm k="levelMin" onClose={close} />)],
     [SETTING_LABEL.defaultGroup, <>{GROUP_LABEL[g.defaultGroup]} · month to date{c.live && <span className="sub">Not stored in Dataverse: kept for this session only</span>}</>, () => setForm(<SettingForm k="defaultGroup" onClose={close} />)],
-    [SETTING_LABEL.forecastMethod, <>{g.forecastMethod === "monthToDate" ? "Month-to-date run rate" : "Pace of the last 7 days"}{c.live && <span className="sub">Not stored in Dataverse until the forecast is defined</span>}</>, () => setForm(<SettingForm k={"forecastMethod" as SettingKey} onClose={close} />)],
     ["Default thresholds for new rules", `Warning from ${s.defaults.amber}% · Over limit from ${s.defaults.red}% · ${s.defaults.min} patients or nights · Busy day above ${s.defaults.rush}%`, () => setForm(<ThresholdForm onClose={close} />)],
     ["Data refresh", c.source === "snapshot" ? (c.snapKind === "dataverse" ? "Daily at 12:00 (Egypt time) by the Dataflow from SQL. Each load is the month to date of the day before." : "Test copy of the SQL snapshots, built from the demo data") : "Daily at 23:00 from Dotcare", null],
     ["Charge basis (C1)", <>Services done as billed · {g.chargeBasisConfirmed ? <Chip tone="ok" sm>Confirmed</Chip> : <Chip tone="warn" sm>Not yet confirmed</Chip>}</>, () => setForm(<C1Form onClose={close} />)],
@@ -44,7 +43,7 @@ function SettingsHome() {
   if (c.laterPhases) rows.push(["Later-phase settings (test)", `Patient reference SAR ${g.patientReference} · planning conversion ${g.planning.conversionPct}%`, () => setForm(<PlanningForm onClose={close} />)]);
   return (
     <>
-      <PageHead title="System settings" sub="Admin only" />
+      <PageHead title="System settings" />
       <Card title="System settings" icon="settings">
         <div className="tw"><table className="dt" data-settings><tbody>
           {rows.map(([label, value, edit]) => <tr key={label}><td style={{ width: "38%" }}><b>{label}</b></td><td>{value}</td><td className="n">{edit ? <Button size="xs" icon="edit" aria-label={`Edit ${label}`} onClick={edit}>Edit</Button> : <span className="note">Read only</span>}</td></tr>)}

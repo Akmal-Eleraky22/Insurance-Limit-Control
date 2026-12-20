@@ -9,7 +9,7 @@
  *   Status       = Over limit if charge ≥ Over-limit-from% × ceiling, Warning if ≥ Warning-from% × ceiling, else Within limit;
  *                  "Not enough data" below the rule minimum.
  */
-import { DIM, iso } from "../calendar";
+import { DIM, iso, shortDay } from "../calendar";
 import { GROUP_UNIT, RANK } from "../constants";
 import type { ForecastMethod, LimitGroup, LimitRule, LimitStatus, Setup } from "../types";
 import type { RuleIndex } from "./readModel";
@@ -105,6 +105,16 @@ export function forecastLimitStatus(x: RuleIndex | undefined, rule: LimitRule, d
     nf = Math.round(rem * nRate + 1e-9);
     cf = baseN > 0 ? nf * (baseC / baseN) : 0;
     cRate = rem > 0 ? cf / rem : 0;
+  } else if (x.snaps) {
+    // SQL snapshots: the pace is the difference between the latest snapshot and the earliest one in the 7 days before it.
+    // With no earlier snapshot in those days there is no recent pace to continue.
+    const from = x.snaps.find((s) => s >= d - 7 && s < d);
+    if (from == null) return null;
+    w = d - from;
+    nRate = sum(x.newNB, from + 1, d) / w;
+    cRate = (sum(x.newCB, from + 1, d) + sum(x.retCB, from + 1, d)) / w;
+    nf = Math.round(rem * nRate + 1e-9);
+    cf = rem * cRate;
   } else {
     w = Math.min(7, d);
     nRate = sum(x.newNB, d - w + 1, d) / w;
@@ -121,22 +131,44 @@ export function forecastLimitStatus(x: RuleIndex | undefined, rule: LimitRule, d
   };
 }
 
+/** Which pace the month-end status comes from: the worse of the two, or "both" when they give the same status. */
+export type ForecastBasis = "last7" | "since1" | "both";
+/** "Based on the last 7 days", "Based on the pace since 1 Dec" (the first day of the month), "Both paces agree". */
+export const basisLabel = (b: ForecastBasis) => (b === "last7" ? "Based on the last 7 days" : b === "since1" ? `Based on the pace since ${shortDay(1)}` : "Both paces agree");
+
+/** The worse of two forecasts: higher status first, then the higher month-end average. */
+function worseForecast(a: Projection | null, b: Projection | null): { proj: Projection | null; basis: ForecastBasis | null } {
+  if (!a || !b) return { proj: a || b, basis: a ? "last7" : b ? "since1" : null };
+  if (a.status === b.status) return { proj: (b.avg ?? 0) > (a.avg ?? 0) ? b : a, basis: "both" };
+  return RANK[b.status] > RANK[a.status] ? { proj: b, basis: "since1" } : { proj: a, basis: "last7" };
+}
+
 export interface Evaluation extends Figures {
   status: LimitStatus;
+  /** The month-end forecast the status uses: the worse of the two paces. */
   proj: Projection | null;
   projStatus: LimitStatus;
+  /** The pace of the last 7 days (fewer early in the month), continued to month-end. */
+  last7: Projection | null;
+  /** The pace since the 1st of the month, continued to month-end. */
+  since1: Projection | null;
+  basis: ForecastBasis | null;
   newCharge: number;
   retCharge: number;
   group: LimitGroup;
 }
 
-/** Month-to-date figures, status and forecast of one rule as of day `d`. */
-export function evaluate(x: RuleIndex | undefined, rule: LimitRule, d: number, method: ForecastMethod = "trailing7"): Evaluation {
+/**
+ * Month-to-date figures, status and forecast of one rule as of day `d`. Both paces are forecast (the last 7 days and since the
+ * 1st); the forecast status is the worse of the two, and `basis` says which one. The method argument is kept for callers and ignored.
+ */
+export function evaluate(x: RuleIndex | undefined, rule: LimitRule, d: number, _method?: ForecastMethod): Evaluation {
   const N = x ? sum(x.newN, 1, d) : 0, C = x ? sum(x.charge, 1, d) : 0;
   const f = figures(N, C, rule.limit);
-  const proj = forecastLimitStatus(x, rule, d, N, C, method);
+  const last7 = forecastLimitStatus(x, rule, d, N, C, "trailing7"), since1 = forecastLimitStatus(x, rule, d, N, C, "monthToDate");
+  const { proj, basis } = worseForecast(last7, since1);
   return {
-    ...f,
+    ...f, last7, since1, basis,
     group: x ? x.group : (rule.group as LimitGroup),
     status: determineLimitStatus(N, C, rule.limit, rule, N),
     proj,
@@ -156,18 +188,27 @@ export interface DayRow {
   trailing: number | null;
   rush: boolean;
   ratio: number | null;
+  /** False when the day has no real daily figure (SQL snapshots: no snapshot on the day or the day before). */
+  known: boolean;
+  /** SQL snapshots: the day has a snapshot (the running average is exact on it). */
+  snap: boolean;
 }
 
 /** Day-by-day figures with rush days (LIM-R-13): volume above rush% of the 7 days before. */
 export function dayRows(x: RuleIndex | undefined, rule: LimitRule | null, d: number): DayRow[] {
   const out: DayRow[] = [];
   let cn = 0, cc = 0;
+  const snaps = x?.snaps ? new Set(x.snaps) : null;
+  const known = (i: number) => !snaps || (snaps.has(i) && snaps.has(i - 1));
   for (let i = 1; i <= d; i++) {
-    const n = x ? x.dayN[i] : 0, c = x ? x.charge[i] : 0;
+    const ok = known(i), n = x && ok ? x.dayN[i] : 0, c = x && ok ? x.charge[i] : 0;
     cn += x ? x.newN[i] : 0;
-    cc += c;
-    const k = Math.min(7, i - 1), t = k && x ? sum(x.dayN, i - k, i - 1) / k : null;
-    out.push({ day: i, n, newN: x ? x.newN[i] : 0, charge: c, avg: n ? c / n : null, cum: cn ? cc / cn : null, trailing: t, rush: !!(t && rule && n * 100 > rule.rush * t), ratio: t ? n / t : null });
+    cc += x ? x.charge[i] : 0;
+    // Busy day: against the known days among the 7 before.
+    const prev = Array.from({ length: Math.min(7, i - 1) }, (_, j) => i - 1 - j).filter(known);
+    const t = ok && prev.length && x ? prev.reduce((a, j) => a + x.dayN[j], 0) / prev.length : null;
+    const exact = !snaps || snaps.has(i);
+    out.push({ day: i, n, newN: x && ok ? x.newN[i] : 0, charge: c, avg: ok && n ? c / n : null, cum: exact && cn ? cc / cn : null, trailing: t, rush: !!(t && rule && n * 100 > rule.rush * t), ratio: t ? n / t : null, known: ok, snap: !!snaps?.has(i) });
   }
   return out;
 }
@@ -208,12 +249,14 @@ export const metricOf = (g: LimitGroup) => GROUP_UNIT[g];
  * (used by the charge-against-ceiling chart). Ceiling = count to date × limit.
  */
 export function ceilingSeries(x: RuleIndex | undefined, L: number, d: number, proj: Projection | null) {
-  const actual: { c: number; cap: number }[] = [];
+  // ok: the day has a real month-to-date figure (always, except SQL snapshot days without a snapshot).
+  const actual: { c: number; cap: number; ok?: boolean }[] = [];
+  const snaps = x?.snaps ? new Set(x.snaps) : null;
   let n = 0, ch = 0;
   for (let i = 1; i <= d; i++) {
     n += x?.newN[i] || 0;
     ch += x?.charge[i] || 0;
-    actual.push({ c: ch, cap: n * L });
+    actual.push({ c: ch, cap: n * L, ok: !snaps || snaps.has(i) || i === d });
   }
   const forecast = proj && proj.rem > 0
     ? Array.from({ length: proj.rem }, (_, i) => ({ c: ch + ((i + 1) / proj.rem) * proj.cFuture, cap: (n + Math.round(((i + 1) / proj.rem) * proj.nFuture)) * L }))

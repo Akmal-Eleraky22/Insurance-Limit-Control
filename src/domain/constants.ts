@@ -30,6 +30,8 @@ export const RANK: Record<LimitStatus, number> = { nodata: 0, green: 0, amber: 1
 
 /** The four operational alert types. They share ONE recipient list. */
 export const ALERT_TYPES: AlertType[] = ["warning", "overLimit", "expectedWarning", "expectedOverLimit"];
+/** What a subscription can be sent for: only what has happened. The Expected types are kept for alerts stored before (shown, never raised). */
+export const SEND_WHEN_TYPES: AlertType[] = ["warning", "overLimit"];
 export const ALERT_LABEL: Record<AlertType, string> = {
   warning: "Warning",
   overLimit: "Over limit",
@@ -61,6 +63,8 @@ export const TEAM_AUDIENCE: Record<string, string> = {
   "CRM Campaigns": "CRM Campaign Manager",
   Management: "Management",
 };
+/** Instant alerts and daily summaries go to the Insurance team: nobody is chosen per subscription. */
+export const ALERTS_GO_TO = "Insurance team";
 /** Clinical governance: doctor-level figures only go to these audiences. */
 export const DOCTOR_LEVEL_AUDIENCES = ["Insurance team", "OPD Coordinators of the BU"];
 

@@ -54,7 +54,7 @@ export function SetupForm(p: ShellProps) {
     if (await c.saveSetup(p.ops(), changes, p.okMsg)) p.onClose();
   };
   return (
-    <Modal title={p.title} icon="settings" onClose={p.onClose} status="Changes go to the Activity log" foot={<Button kind="primary" onClick={save}>{p.saveLabel || "Save"}</Button>}>
+    <Modal title={p.title} icon="settings" onClose={p.onClose} foot={<Button kind="primary" onClick={save}>{p.saveLabel || "Save"}</Button>}>
       <FormSummary v={v} />
       <Errors list={top} />
       <div className="fg">{p.children(v)}</div>

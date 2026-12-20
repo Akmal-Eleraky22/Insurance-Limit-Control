@@ -15,7 +15,9 @@
 import { DIM, iso, isoToDay, shortDay } from "../../domain/calendar";
 import { ALERT_LABEL } from "../../domain/constants";
 import { hasLevel, levelScope } from "../../domain/engine/alerts";
-import type { Acknowledgement, Action, ActivityEntry, ActivityEvent, Alert, DailyResult, LimitRule, Notification, NextMonthRequest, Operations, RescheduleItem, Scope, MonthCloseSnapshot } from "../../domain/types";
+import { getClient } from "@microsoft/power-apps/data";
+import { dataSourcesInfo } from "../../../.power/schemas/appschemas/dataSourcesInfo";
+import type { Acknowledgement, Action, ActionFigures, ActivityEntry, ActivityEvent, Alert, DailyResult, LimitRule, Notification, NextMonthRequest, Operations, RescheduleItem, Scope, MonthCloseSnapshot } from "../../domain/types";
 import type { Ilc_actionsBase } from "../../generated/models/Ilc_actionsModel";
 import type { Ilc_alertsBase } from "../../generated/models/Ilc_alertsModel";
 import type { Ilc_changelogsBase } from "../../generated/models/Ilc_changelogsModel";
@@ -39,6 +41,15 @@ function when(stamp: unknown): { at: string; day: number; time: string } | null 
   return { at: `${shortDay(Math.min(Math.max(day, 1), DIM))} ${s.time}`, day, time: s.time };
 }
 const escapeOData = (v: string) => v.replace(/'/g, "''");
+
+/**
+ * Action Send Batch (ilc_actionsendbatch): one row per press of "Send all actions". Its actions are linked through the
+ * Batch lookup on Action. The flow "ILC - Send action batch to Teams and email" starts when a batch is added.
+ * No generated service yet (the table was added on 19 Dec 2026): the SDK client is used directly.
+ */
+const BATCH_TABLE = "ilc_actionsendbatchs";
+const BATCH_ACTIONS = "ilc_actionsendbatch_ilc_action_Batch";
+const batchClient = getClient(dataSourcesInfo);
 
 export class DataverseOperationsRepository implements OperationsRepository {
   private readonly alertIds = new IdMap("ALT-");
@@ -160,7 +171,8 @@ export class DataverseOperationsRepository implements OperationsRepository {
     return rows[0].systemuserid;
   }
 
-  async upsertAction(a: Action): Promise<string | void> {
+  /** The Dataverse columns of an action (lookups as @odata.bind). */
+  private async actionFields(a: Action): Promise<Ilc_actionsBase> {
     const setup = await this.setup.current();
     const type = setup.actionTypes.find((t) => t.name === a.type);
     const ruleGuid = this.setup.ruleIds.guid(a.ruleId);
@@ -169,13 +181,41 @@ export class DataverseOperationsRepository implements OperationsRepository {
     const alertGuid = a.alertId ? this.alertIds.guid(a.alertId) : undefined;
     const assigned = a.assigned.trim() ? await this.userByName(a.assigned.trim()) : null;
     // The action's name column is Dataverse's own autonumber (AC-001, AC-002…): the app never sends it, so it is never overwritten.
-    const fields = asBase<Ilc_actionsBase>({
+    return asBase<Ilc_actionsBase>({
       "ilc_LimitRuleID@odata.bind": bind("ilc_limitrules", ruleGuid), "ilc_ActionTypeID@odata.bind": bind("ilc_actiontypes", type.id),
       "ilc_AlertID@odata.bind": alertGuid ? bind("ilc_alerts", alertGuid) : null, "ilc_AssignedTo@odata.bind": assigned ? bind("systemusers", assigned) : null,
       ilc_specialtyid: a.scope.spec ?? null, ilc_doctorid: a.scope.doc ?? null, ilc_diagnosiscode: a.scope.dx ?? null, ilc_servicecode: a.scope.svc ?? null,
       ilc_direction: ACTION_DIRECTION.code(a.direction === "" ? "Either" : a.direction), ilc_ownerteam: ACTION_OWNER.code(a.owner), ilc_duedate: a.due,
       ilc_status: ACTION_STATUS.code(a.status), ilc_outcome: a.note ? trunc(a.note, 4000) : null, ilc_averagebefore: a.before,
     });
+  }
+
+  async sendActionBatch(name: string, items: { action: Action; figures: ActionFigures }[]): Promise<{ count: number }> {
+    if (!items.length) throw new Error("There are no actions to send.");
+    const children: Record<string, unknown>[] = [];
+    for (const { action, figures: f } of items) {
+      const row = { ...(await this.actionFields(action)) } as Record<string, unknown>;
+      // A new row: empty values are not sent (a null lookup would be refused on create).
+      Object.keys(row).forEach((k) => { if (row[k] == null) delete row[k]; });
+      const snap: Record<string, unknown> = {
+        ilc_businessunitname: trunc(f.businessUnit || "", 100), ilc_specialtyname: trunc(f.specialty, 100), ilc_doctorname: trunc(f.doctor, 200), ilc_diagnosisname: trunc(f.diagnosis, 200),
+        ilc_servicecode: trunc(f.serviceCode, 50), ilc_servicename: trunc(f.service, 200),
+        ilc_patients: f.patients, ilc_charge: f.charge, ilc_overunder: f.overUnder,
+      };
+      Object.keys(snap).forEach((k) => { if (snap[k] == null || snap[k] === "") delete snap[k]; });
+      if (f.average != null && row.ilc_averagebefore == null) row.ilc_averagebefore = f.average;
+      children.push({ ...row, ...snap });
+    }
+    // Deep insert: the batch and its actions in one request, so the flow (started when the batch is added) always finds them.
+    const made = await batchClient.createRecordAsync<Record<string, unknown>, Record<string, unknown>>(BATCH_TABLE, {
+      ilc_name: trunc(name, 100), ilc_actioncount: children.length, [BATCH_ACTIONS]: children,
+    });
+    if (!made.success) throw new Error(friendly(made.error?.message));
+    return { count: children.length };
+  }
+
+  async upsertAction(a: Action): Promise<string | void> {
+    const fields = await this.actionFields(a);
     const guid = this.actionIds.guid(a.id);
     if (guid) { must("Action", await Ilc_actionsService.update(guid, fields)); return undefined; }
     // A new row: lookups that are empty are simply not sent.

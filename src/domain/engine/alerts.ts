@@ -7,12 +7,12 @@
  * an alert goes to the subscriptions whose Send when is exactly its type. Start-of-day and End-of-day summaries are
  * NOT alerts: see summaries.ts.
  */
-import { iso, pad, shortDay } from "../calendar";
+import { DIM, iso, pad, shortDay } from "../calendar";
 import { ALERT_LABEL, DOCTOR_LEVEL_ROLES, GROUP_LABEL, LIMIT_GROUPS, RANK, SAFETY, STATUS_LABEL } from "../constants";
 import { pct } from "../format";
 import type { ActivityEntry, Alert, AlertSubscription, AlertType, BusinessUnit, LimitGroup, LimitStatus, Person, RoleKey, Scope, Setup } from "../types";
 import { level } from "./drill";
-import { evaluate, ruleOn } from "./limits";
+import { basisLabel, evaluate, ruleOn } from "./limits";
 import { ruleKey, type RuleIndex } from "./readModel";
 
 export type IndexOf = (key: string) => RuleIndex | undefined;
@@ -22,19 +22,17 @@ export function operationalAlerts(setup: Setup, bus: BusinessUnit[], indexOf: In
   setup.accounts.forEach((a) =>
     bus.forEach((b) =>
       LIMIT_GROUPS.forEach((g) => {
-        let pm: LimitStatus = "nodata", pp: LimitStatus = "nodata";
+        // Alerts are raised only for what has happened (Warning, Over limit). The forecast is shown in the app and in the alert text, never alerted on its own.
+        let pm: LimitStatus = "nodata";
         for (let i = 1; i <= asof; i++) {
           const r = ruleOn(setup, a.id, b.id, g, iso(i));
-          if (!r) { pm = pp = "nodata"; continue; }
+          if (!r) { pm = "nodata"; continue; }
           const m = evaluate(indexOf(ruleKey(a.id, b.id, g)), r, i, setup.general.forecastMethod);
           const push = (type: AlertType, trigger: string) =>
             out.push({ id: `AL-${r.id.replace("LR-", "")}-${b.id === r.buId ? "" : b.id.replace("bu-", "").toUpperCase() + "-"}${type === "warning" ? "W" : type === "overLimit" ? "O" : type === "expectedWarning" ? "EW" : "EO"}-${pad(i)}`, type, ruleId: r.id, accountId: a.id, buId: b.id, group: g, day: i, trigger, util: m.util, projUtil: m.proj ? m.proj.util : null });
           if (RANK[m.status] > RANK[pm])
-            push(m.status === "red" ? "overLimit" : "warning", `Month to date: ${STATUS_LABEL[pm]} → ${STATUS_LABEL[m.status]}. Used ${pct(m.util)}.`);
-          if (RANK[m.projStatus] > RANK[pp])
-            push(m.projStatus === "red" ? "expectedOverLimit" : "expectedWarning", `Forecast month-end: ${STATUS_LABEL[pp]} → ${STATUS_LABEL[m.projStatus]}. Forecast used ${pct(m.proj?.util)}.`);
+            push(m.status === "red" ? "overLimit" : "warning", `Month to date: ${STATUS_LABEL[pm]} → ${STATUS_LABEL[m.status]}. Used ${pct(m.util)}.` + (m.proj ? ` Forecast ${shortDay(DIM)}: ${STATUS_LABEL[m.projStatus]}, used ${pct(m.proj.util)} (${m.basis ? basisLabel(m.basis).toLowerCase() : ""}).` : ""));
           pm = m.status;
-          pp = m.projStatus;
         }
       }),
     ),
@@ -46,6 +44,14 @@ export function operationalAlerts(setup: Setup, bus: BusinessUnit[], indexOf: In
 export const levelScope = (s: Pick<AlertSubscription, "scope">): Scope => Object.fromEntries(Object.entries(s.scope || {}).filter(([, v]) => !!v));
 export const hasLevel = (s: Pick<AlertSubscription, "scope">) => Object.keys(levelScope(s)).length > 0;
 export const isDoctorLevel = (s: Pick<AlertSubscription, "scope">) => !!s.scope?.doc;
+/**
+ * An active subscription, other than `x` itself, that already sends exactly the alert `x` asks for: the same account,
+ * business unit, limit group, specialty / doctor / diagnosis / service and Send when. Saving `x` would only send it twice.
+ */
+export function sameSubscription(subs: AlertSubscription[], x: Pick<AlertSubscription, "id" | "accountId" | "buId" | "group" | "scope" | "sendWhen">): AlertSubscription | undefined {
+  const lv = (s: Pick<AlertSubscription, "scope">) => (["spec", "doc", "dx", "svc"] as const).map((k) => s.scope?.[k] || "").join("|");
+  return subs.find((s) => s.active && s.id !== x.id && s.accountId === x.accountId && s.buId === x.buId && s.group === x.group && s.sendWhen === x.sendWhen && lv(s) === lv(x));
+}
 const matches = (s: AlertSubscription, accountId: string, buId: string, group: LimitGroup) =>
   (s.accountId === "All" || s.accountId === accountId) && (s.buId === "All" || s.buId === buId) && (s.group === "All" || s.group === group);
 

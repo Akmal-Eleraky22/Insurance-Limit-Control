@@ -1,6 +1,24 @@
-/** The monitored month. Days are 1..DIM. Day DIM+1 is the first day of the next month. */
-export const MONTH = { year: 2026, monthIndex: 11, name: "December 2026" } as const;
-export const DIM = new Date(Date.UTC(MONTH.year, MONTH.monthIndex + 1, 0)).getUTCDate();
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const monthOf = (year: number, monthIndex: number) => ({ year, monthIndex, name: `${MONTH_NAMES[monthIndex]} ${year}` });
+const daysIn = (m: { year: number; monthIndex: number }) => new Date(Date.UTC(m.year, m.monthIndex + 1, 0)).getUTCDate();
+
+/**
+ * The monitored month. Days are 1..DIM. Day DIM+1 is the first day of the next month.
+ * The demo data sets are December 2026. On the SQL snapshots the month follows the data: the month of the newest snapshot,
+ * or the month of the date picked in As of (setMonth, called before the data is loaded). Both are live bindings.
+ */
+export let MONTH = monthOf(2026, 11);
+export let DIM = daysIn(MONTH);
+export function setMonth(year: number, monthIndex: number) {
+  MONTH = monthOf(year, monthIndex);
+  DIM = daysIn(MONTH);
+}
+/** The month of a yyyy-mm-dd date: [year, monthIndex]. */
+export const monthOfIso = (s: string): [number, number] => [+s.slice(0, 4), +s.slice(5, 7) - 1];
+/** Today (local date) as yyyy-mm-dd. */
+export function todayIso(now: Date = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const p2 = (n: number) => (n < 10 ? "0" : "") + n;

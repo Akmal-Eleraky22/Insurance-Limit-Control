@@ -7,7 +7,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { availableScenarios, createRepositories, defaultScenario, SCENARIOS, type Repositories, type ScenarioDef } from "../data";
 import type { SetupCollection, SetupSingleton } from "../data/repositories";
-import { DIM, fmtISO, iso, isoToDay, todayDay } from "../domain/calendar";
+import { DIM, fmtISO, iso, isoToDay, MONTH, monthOfIso, setMonth, todayDay, todayIso } from "../domain/calendar";
 import { GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, registerValueNames, TEAM_AUDIENCE, valName } from "../domain/constants";
 import { alertMessages, alertRaisedEntries, operationalAlerts, sortAlerts, subscriptionAlerts } from "../domain/engine/alerts";
 import { fieldValue, level, pathText } from "../domain/engine/drill";
@@ -21,8 +21,8 @@ import { shortDay } from "../domain/calendar";
 import { navigationItems, navigationTree, screenFromHash, screenHref } from "../navigation";
 import { SCREENS, permsFor, roleKey, roleLabel, rolesFor, type AlertTab, type Perms, type Role, type ScreenId } from "../domain/permissions";
 import type {
-  Action, ActivityEntry, Alert, BusinessUnit, DailyResult, DotcareFeed, DuplicateCodeAttempt, LimitGroup, LimitRule,
-  MonthCloseSnapshot, Operations, Person, PlanState, PlanVersion, Prospect, RescheduleItem, RowAlertDraft, Scope, ScopeField, Setup, SnapshotDetailRow, SnapshotSummaryRow, WhatIfContract,
+  Action, ActionFigures, ActivityEntry, Alert, BusinessUnit, DailyResult, DotcareFeed, DuplicateCodeAttempt, LimitGroup, LimitRule,
+  MonthCloseSnapshot, Operations, PendingAction, Person, PlanState, PlanVersion, Prospect, RescheduleItem, RowAlertDraft, Scope, ScopeField, Setup, SnapshotDetailRow, SnapshotSummaryRow, WhatIfContract,
 } from "../domain/types";
 
 export interface Selection { accountId: string; buId: string; group: LimitGroup }
@@ -35,6 +35,7 @@ export type SetupOp =
 export type LogChange = Omit<ActivityEntry, "at" | "day" | "time" | "user" | "note"> & { note?: string };
 
 /** Display time of a row written now: As-of day of the month and the clock time. */
+const PENDING_KEY = "ilc.pendingActions";
 const clock = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const byNewest = (a: ActivityEntry, b: ActivityEntry) => b.day - a.day || (b.time < a.time ? -1 : b.time > a.time ? 1 : 0);
 
@@ -80,12 +81,22 @@ function useAppState() {
   const [setupTab, setSetupTab] = useState("hub");
   const [mappingTab, setMappingTab] = useState("unmapped");
   const [toast, setToast] = useState("");
-  const [actionDraft, setActionDraft] = useState<Partial<Action> & { level?: boolean } | null>(null);
+  const [actionDraft, setActionDraft] = useState<Partial<Action> & { level?: boolean; figures?: ActionFigures } | null>(null);
+  /** Actions chosen but not sent yet. Kept in this browser, so a refresh does not lose them; nothing is in Dataverse until "Send all actions". */
+  const [pending, setPendingState] = useState<PendingAction[]>(() => {
+    try { const v = JSON.parse(localStorage.getItem(PENDING_KEY) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
+  });
+  const setPending = (next: PendingAction[]) => { setPendingState(next); try { localStorage.setItem(PENDING_KEY, JSON.stringify(next)); } catch { /* storage full or blocked: the list still works for this session */ } };
+  const [sending, setSending] = useState(false);
   /** The "Put an alert on …" popup opened from a drill-down row: the row's scope and how it stands today. */
   const [subscriptionDraft, setSubscriptionDraft] = useState<RowAlertDraft | null>(null);
   /** Portfolio what-if (session only): overrides per rule id and extra contracts. Never saved to Setup. */
   const [whatIf, setWhatIf] = useState<{ rows: Record<string, { N: number; C: number; L: number }>; extra: WhatIfContract[] }>({ rows: {}, extra: scenario.portfolioExtras });
   const loadNo = useRef(0);
+  /** SQL snapshots: a date picked in another month (As of). The next load opens that month on that day. */
+  const wantDate = useRef<string | null>(null);
+  /** SQL snapshots: the newest DataDate up to today (yyyy-mm-dd). As of never goes past it. */
+  const [newest, setNewest] = useState<string | null>(null);
   /** Snapshot details already read, by DataDate (about 3,000 rows a day, read one date at a time). */
   const detailCache = useRef(new Map<string, SnapshotDetailRow[]>());
   const [detailRows, setDetailRows] = useState<{ date: string; rows: SnapshotDetailRow[] } | null>(null);
@@ -109,6 +120,18 @@ function useAppState() {
         return { name: me.name, testTools: me.testTools, dataverseRoles: me.dataverseRoles || [], roleCheck: me.roleCheck || { ok: true, reason: "" } };
       });
       if (me.role === "none" && !me.testTools) return;
+      // The month: on the SQL snapshots the month of the date picked in As of, else the month of the newest snapshot up to
+      // today (so a new month opens once its first snapshot is loaded). The demo data sets are December 2026.
+      let latest: string | null = null;
+      if (snapSet) {
+        const today = todayIso(), [ty, tm] = monthOfIso(today);
+        const recent = await repos.snapshots.loadSummary(new Date(Date.UTC(ty, tm - 1, 1)).toISOString().slice(0, 10), today);
+        if (no !== loadNo.current) return;
+        latest = recent.map((r) => r.dataDate).filter((d) => d <= today).sort().pop() || null;
+        setNewest(latest);
+        const [y, mi] = monthOfIso(wantDate.current || latest || today);
+        setMonth(y, mi);
+      } else setMonth(2026, 11);
       const [refBus, people, setup, feed, ops, plans, summary] = await Promise.all([
         repos.reference.listBusinessUnits(), repos.reference.listPeople(),
         repos.setup.load(), repos.feed.loadMonth(), repos.operations.load(), repos.planning.loadPlans(),
@@ -124,7 +147,9 @@ function useAppState() {
       setDetailRows(null);
       if (snapSet) {
         const days = summary.map((r) => isoToDay(r.dataDate)).filter((d) => d >= 1 && d <= DIM);
-        setAsof(days.length ? Math.max(...days) : 1);
+        const last = days.length ? Math.max(...days) : 1, want = wantDate.current ? isoToDay(wantDate.current) : null;
+        setAsof(want ? Math.max(1, Math.min(days.length ? last : DIM, want)) : last);
+        wantDate.current = null;
       }
       needsDefault.current = true;
       setProspects({});
@@ -144,10 +169,20 @@ function useAppState() {
   const role: Role = roles.find((r) => r.id === roleId) || { id: "none", label: roleLabel("none") };
   const snapMode = !!data?.snap;
   // The SQL details have services but no diagnosis, so on snapshot data the drill-down offers Service instead of Diagnosis.
+  // Overview compares limits. With one limit in force (today: Bupa · AHJ · OPD & ER) it would repeat Limit status, so it is hidden
+  // until the data has more than one limit to compare.
+  const oneLimit = useMemo(() => {
+    if (!data) return false;
+    let n = 0;
+    data.setup.accounts.filter((a) => a.active).forEach((a) => data.bus.filter((b) => b.active).forEach((b) => LIMIT_GROUPS.forEach((g) => {
+      if (!(snapMode && GROUP_UNIT[g] === "night") && ruleOnDay(data.setup, a.id, b.id, g, asof)) n++;
+    })));
+    return n <= 1;
+  }, [data, asof, snapMode]);
   const perms: Perms = useMemo(() => {
-    const p = permsFor(role.id, laterPhases);
+    const p0 = permsFor(role.id, laterPhases), p = oneLimit ? { ...p0, screens: p0.screens.filter((s) => s !== "overview") } : p0;
     return snapMode ? { ...p, cuts: p.cuts.map((k) => (k === "dx" ? "svc" : k)) } : p;
-  }, [role.id, laterPhases, snapMode]);
+  }, [role.id, laterPhases, snapMode, oneLimit]);
   /** Name shown on the user chip and written to the Activity log. On mock data: the test person for the chosen role. */
   const userName = useMemo(() => {
     if (user && !user.testTools) return user.name;
@@ -224,7 +259,8 @@ function useAppState() {
   }, [data, base]);
 
   /** Last day that can be shown: the newest snapshot on snapshot data, the last feed day otherwise. */
-  const maxDay = snapModel ? Math.max(1, snapModel.info.maxDay) : data?.feed.maxDay || DIM;
+  // SQL snapshots: up to the newest snapshot (today's month), or the whole month for an earlier month. Never a future day.
+  const maxDay = snapModel ? (newest ? Math.max(1, Math.min(DIM, isoToDay(newest))) : Math.max(1, snapModel.info.maxDay)) : data?.feed.maxDay || DIM;
 
   /* ---------- Selection, rule, evaluation ---------- */
   const key = ruleKey(sel.accountId, sel.buId, sel.group);
@@ -422,6 +458,12 @@ function useAppState() {
     setSel({ accountId, buId: role.buId || buId, group });
     setDrillState((d) => ({ ...blankDrill, from: d.from, to: d.to, view: d.view }));
   };
+  /** SQL snapshots: open another month on a date (As of). Future months are not offered: the newest snapshot is the limit. */
+  const openMonth = (isoDate: string) => {
+    const d = newest && isoDate > newest ? newest : isoDate;
+    wantDate.current = d;
+    load(scenario);
+  };
   const moveTo = (d: number) => {
     const max = maxDay;
     const day = Math.max(1, Math.min(max, d));
@@ -453,6 +495,8 @@ function useAppState() {
     if (p.tabs.length && !p.tabs.includes(alertTab)) setAlertTab(p.tabs[0]);
     setActionDraft(null); setSubscriptionDraft(null);
   };
+  // A screen that is no longer offered (Overview with one limit) opens the first screen that is.
+  useEffect(() => { if (data && perms.screens.length && !perms.screens.includes(screen)) navigate(perms.screens[0], "", { reset: true }); }, [perms.screens.join(), !!data]);
   /** Test tools: show or hide the screens kept for later phases. */
   const showLaterPhases = (on: boolean) => {
     if (!user?.testTools) return;
@@ -519,6 +563,50 @@ function useAppState() {
       say(`Action created: ${id} sent to ${a.owner}.`);
     });
   };
+  /* ---------- Actions to send: chosen one by one, sent together ---------- */
+  /** Put an action on the list. Nothing is saved yet: the list is sent as one batch by "Send all actions". */
+  const queueAction = (a: PendingAction["action"], figures: ActionFigures) => {
+    if (!data || !perms.createAction) return;
+    const where = `${names.account(a.accountId)} · ${names.bu(a.buId)} · ${GROUP_LABEL[a.group]}`;
+    const item: PendingAction = { key: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, action: a, figures, where, path: pathText(a.scope, valName), addedAt: stamp() };
+    const next = pending.concat([item]);
+    setPending(next);
+    say(`Added to your list: ${a.type}. ${next.length} ${next.length === 1 ? "action" : "actions"} ready to send.`);
+  };
+  const removePending = (key: string) => setPending(pending.filter((p) => p.key !== key));
+  const clearPending = () => setPending([]);
+  /**
+   * "Send all actions": saves the batch and its actions in Dataverse in one request. The flow posts them to Teams.
+   * The list is emptied only when the save worked; after a failure it stays, so the person can try again.
+   */
+  const sendAllActions = async (): Promise<boolean> => {
+    if (!data || !perms.createAction || !pending.length || sending) return false;
+    setSending(true);
+    try {
+      const sent = await attempt("Send all actions", async () => {
+        const items = pending.map((p) => {
+          // The action belongs to the limit rule in force on the as-of day (Dataverse: Limit rule link).
+          const ruleId = ruleOnDay(data.setup, p.action.accountId, p.action.buId, p.action.group, asof)?.id;
+          const before = p.figures.average ?? avgAt(p.action, asof);
+          const action: Action = { ...p.action, id: "", ruleId, status: "Open", note: "", createdDay: asof, before, history: [{ status: "Open", by: userName, at: stamp() }] };
+          return { action, figures: p.figures };
+        });
+        // Named with the real date and time it was sent (the as-of day can be an earlier snapshot).
+        const now = new Date(), sentAt = `${now.getDate()} ${now.toLocaleString("en-GB", { month: "short" })} ${now.getFullYear()} ${clock()}`;
+        // Who sent it is the batch's Created by in Dataverse (the flow shows it); the name only says when and how many.
+        const name = `Actions · ${sentAt} · ${items.length} ${items.length === 1 ? "action" : "actions"}`;
+        const { count } = await data.repos.operations.sendActionBatch(name, items);
+        await logActivity(data, items.map(({ action: a }) => ({ event: "Action created" as const, recordType: "Action", record: a.type, field: "Owner", old: "", new: a.owner, note: `Sent in "${name}"` })));
+        await reloadOps(data);
+        return count;
+      });
+      if (sent == null) return false;
+      setPending([]);
+      say(`${sent} ${sent === 1 ? "action" : "actions"} sent. The teams get them in Teams in a few seconds.`);
+      return true;
+    } finally { setSending(false); }
+  };
+
   const updateAction = async (id: string, p: Partial<Action>) => {
     if (!data || !(perms.createAction || perms.team)) return;
     const a = data.ops.actions.find((q) => q.id === id);
@@ -693,7 +781,7 @@ function useAppState() {
     noAccess: !!user && roleKey(role.id) === "none",
     /** How the role was decided: Insurance Limit Control roles found on the Dataverse user, and whether they could be read. */
     auth: { dataverseRoles: user?.dataverseRoles || [], roleCheck: user?.roleCheck || { ok: true, reason: "" } },
-    sel, select, ov, setOv, asof, moveTo, maxDay, screen, go, entry, fields, backLabel,
+    sel, select, ov, setOv, asof, moveTo, openMonth, newest, maxDay, screen, go, entry, fields, backLabel,
     /** Push a deeper view of the current screen (drill level, detail page, Setup section). Back returns to the view before it. */
     deepen: (label: string, top = false) => navigate(screen, label, { top }),
     back: () => history.back(),
@@ -716,6 +804,7 @@ function useAppState() {
     checkUnmapped, scopeOptions, buChoices, noUnitData,
     key, rule, x, m, indexOf, alerts, alertsInScope, isOpen, openAlerts, activity, summaries: scheduled.contents, tasks, unmapped, execs, prospects,
     toast, say, actionDraft, setActionDraft, subscriptionDraft, setSubscriptionDraft,
+    pending, sending, queueAction, removePending, clearPending, sendAllActions,
     ack, addAction, updateAction, saveFlex, taskDone, requestNextMonth, setNextMonthStatus, whatIf, setWhatIf, saveSetup, recordDuplicate, avgAt,
     /** True when Setup and Operations are the real Dataverse tables (SQL snapshots data set inside the Power Apps host). */
     live: !!data?.live.setup,
@@ -723,7 +812,7 @@ function useAppState() {
     today: data?.live.operations ? Math.max(asof, todayDay()) : asof,
     refreshNow, refreshing,
     planOf, ensureProspects, savePlan, approvePlan, closeMonth, reopenMonth,
-    title: data ? `${names.account(sel.accountId)} · ${names.bu(sel.buId)} · ${GROUP_LABEL[sel.group]} · December 2026 to ${iso(asof).slice(8)} Dec` : "",
+    title: data ? `${names.account(sel.accountId)} · ${names.bu(sel.buId)} · ${GROUP_LABEL[sel.group]} · ${MONTH.name} to ${shortDay(asof)}` : "",
   };
 }
 
