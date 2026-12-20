@@ -10,7 +10,7 @@ import type { ActionFigures, LimitStatus, Scope, ScopeField } from "../../../dom
 import { actionTypesFor } from "../act/ActionForms";
 import { DateRangeInput } from "../../components/pickers";
 import { useData } from "../../../state/AppStore";
-import { Button, Card, Check, Chip, Empty, Field, HintIcon, LevelChip, PageHead, SearchBox, Segmented } from "../../components/primitives";
+import { Button, Card, Check, Chip, Empty, Field, LevelChip, PageHead, SearchBox, Segmented } from "../../components/primitives";
 import { KeyStrip, NoRule, NoSource } from "./common";
 import { detailCut, detailTotals, filterDetails, roundingTolerance, type DetailCutRow, type DetailLine } from "../../../domain/engine/snapshots";
 
@@ -191,28 +191,24 @@ function SnapshotDrill() {
   const toggle = (x: SRow) => { const id = x.id, o = { ...open }; if (o[id]) Object.keys(o).forEach((k) => k.indexOf(id) === 0 && delete o[k]); else { c.deepen(x.depth ? valName(x.scope[levels[x.depth - 1]] ?? "") : "Drill-down"); o[id] = 1; } c.setDrill({ open: o }); };
   const top = rows.filter((r) => r.depth === 0), sumC = top.reduce((a, r) => a + r.r.charge, 0), shown = vt ? tot.byVt[vt === "R" ? "R" : "E"] : tot.charge;
   const sameDay = c.detail.date === iso(c.asof);
-  const vtCards: [VT | null, string, number][] = [[null, "All", tot.charge], ["E", "Outpatient", tot.byVt.E], ["R", "ER", tot.byVt.R]];
   const dateText = c.detail.date ? fmtDay(isoToDay(c.detail.date)) : "";
   return (
     <>
       {head}
       <KeyStrip />
-      <p className="note" data-snapshot-date={c.detail.date || ""} style={{ margin: "0 0 10px" }}>
+      {/* Hidden when there is nothing to say, so it adds no gap of its own. */}
+      <p className="note" data-snapshot-date={c.detail.date || ""} hidden={!c.detail.loading && !c.detail.error && !!c.detail.date && sameDay} style={{ margin: 0 }}>
         {c.detail.loading ? "Loading the details…" : c.detail.error ? <span className="t-red">The details could not be loaded: {c.detail.error}</span>
           : !c.detail.date ? "There is no snapshot on or before this day."
           : sameDay ? null : <>No snapshot on {fmtDay(c.asof)}: showing the latest one, <b>{dateText}</b>.</>}
       </p>
-      {opd && (
-        <div className="vts" role="group" aria-label="Medical department">
-          {vtCards.map(([k, l, ch]) => <button key={l} type="button" data-vt={k || "all"} aria-pressed={vt === k} onClick={() => c.setDrill({ vt: k })}><b>{l}</b><span className="vc">{sar(ch)}</span><small>{tot.charge ? pct(ch / tot.charge) : "—"} of charge</small></button>)}
-        </div>
-      )}
       <Card>
         <div className="toolbar">
           <Field label="Start from" float="fixed"><Segmented label="Start from" value={view} onChange={(v) => c.setDrill({ view: v, open: {} })} options={cuts.map((k) => [k, FIELD[k]] as [ScopeField, string])} /></Field>
+          {/* One limit covers OPD and ER together: this only narrows the rows below (the Charge card above shows the split). */}
+          {opd && <Field label="Department" float="fixed"><Segmented label="Department" value={(vt || "all") as "all" | "E" | "R"} onChange={(v) => c.setDrill({ vt: v === "all" ? null : v })} options={[["all", "All"], ["E", "Outpatient"], ["R", "ER"]]} /></Field>}
           <SearchBox value={f.q} onChange={(v) => c.setDrill({ q: v })} placeholder={`Search ${levels.map((k) => FIELD[k].toLowerCase()).join(", ")}`} />
           <div className="grow" style={{ display: "flex", gap: 8, alignItems: "center" }}>{Object.keys(open).length > 0 && <Button onClick={() => c.setDrill({ open: {} })}>Close all</Button>}
-            <HintIcon text="Patients, average and status show only on rows of one doctor and one service: above that, one patient can be in several rows. A row above the limit is a place to look, not a breach." />
           </div>
         </div>
         {c.detail.loading ? <Empty title="Loading the details…" /> : !rows.length ? <Empty title={q ? "No rows match the search" : "No detail rows for this limit on this date"} /> : (

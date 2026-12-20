@@ -115,7 +115,7 @@ function AlertsTab({ all, toggle, mine, list }: { all: boolean; toggle: React.Re
               return (
                 <tr key={a.id} data-alert={a.id}>
                   <td className="code"><button type="button" className="link code" aria-label={"Open alert " + a.id} onClick={() => c.deepen("Alerts", true).set("alertId", a.id)}>{a.id}</button></td><td className="nw">{shortDay(a.day)}</td>
-                  <td><AlertTypeChip t={a.type} sm /><span className="sub" title={ALERT_EXPLAIN[a.type]}>{a.subscriptionId ? "Month to date · level" : isExpected(a.type) ? "Forecast" : "Month to date"}</span></td>
+                  <td><AlertTypeChip t={a.type} sm /><span className="sub" title={ALERT_EXPLAIN[a.type]}>{a.scope ? "Month to date · level" : isExpected(a.type) ? "Forecast" : "Month to date"}</span></td>
                   <td>{where(a)}{a.scope && <b style={{ display: "block" }}>{pathText(a.scope, valName)}</b>}</td>
                   <td style={{ maxWidth: 360 }}>{a.trigger}</td>
                   <td>{k ? <span className="ack-done">✓ {k.by} · {shortDay(k.day)}</span> : c.perms.ack ? <Button size="xs" kind="primary" onClick={() => c.ack(a)}>Acknowledge</Button> : <Chip tone="info" sm>Open</Chip>}</td>
@@ -219,7 +219,7 @@ function AlertDetail({ a }: { a: Alert }) {
         <Card title="What happened" icon={exp ? "trend" : "alert"} sub={ALERT_EXPLAIN[a.type]}>
           <dl className="list-kv" data-alert-detail>
             <dt>Type</dt><dd><AlertTypeChip t={a.type} /></dd>
-            <dt>Basis</dt><dd>{exp ? "Expected · forecast of month-end. Nothing has happened yet." : a.subscriptionId ? "Actual · level alert on month-to-date figures" : "Actual · month to date"}</dd>
+            <dt>Basis</dt><dd>{exp ? "Expected · forecast of month-end. Nothing has happened yet." : a.scope ? "Actual · level alert on month-to-date figures" : "Actual · month to date"}</dd>
             <dt>Where</dt><dd>{where}{a.scope && <span className="sub">{pathText(a.scope, valName)}</span>}</dd>
             <dt>Trigger</dt><dd>{a.trigger}</dd>
             <dt>Used %</dt><dd>{pct(a.util)}</dd>
@@ -231,7 +231,7 @@ function AlertDetail({ a }: { a: Alert }) {
         <Card title="Raised by" icon="bell">
           {!subs.length ? <Empty title="No subscription covers this alert" icon="bell">{c.perms.editSetup ? "Add one in Alerts › Subscriptions." : "An Admin sets this up in Alerts › Subscriptions."}</Empty> : (
             <div className="tw"><table className="dt compact" data-alert-recipients><thead><tr><th>Subscription</th><th>When</th></tr></thead>
-              <tbody>{subs.map((s) => <tr key={s.id}><td>{SUBSCRIPTION_TYPE_LABEL[s.type]}<span className="sub">{s.id}</span></td><td>{s.sendWhen ? ALERT_LABEL[s.sendWhen] : "—"}</td></tr>)}</tbody></table></div>
+              <tbody>{subs.map((s) => <tr key={s.id}><td>{SUBSCRIPTION_TYPE_LABEL[s.type]}<span className="sub">{s.id}{!s.active && " · closed after sending"}</span></td><td>{s.sendWhen ? ALERT_LABEL[s.sendWhen] : "—"}</td></tr>)}</tbody></table></div>
           )}
           {c.perms.editSetup && <div style={{ marginTop: 10 }}><Button size="sm" icon="settings" onClick={() => c.go("subscriptions", true)}>Open subscriptions</Button></div>}
         </Card>

@@ -8,7 +8,7 @@ import type { LimitGroup } from "../../domain/types";
 import type { NavigationItem } from "../../navigation";
 import { useData } from "../../state/AppStore";
 import { Icon } from "../icons";
-import { Button, Crumbs, Field, HeadContext, Modal, Segmented, Select, type HeadInfo } from "../components/primitives";
+import { AlertTypeChip, Button, Crumbs, Field, HeadContext, Modal, Segmented, Select, type HeadInfo } from "../components/primitives";
 import { DateInput } from "../components/pickers";
 
 /**
@@ -32,17 +32,15 @@ export function Shell({ children }: { children: ReactNode }) {
             onClick={() => setNavOpen(!navOpen)}>
             <Icon name="menu" size={20} strokeWidth={1.5} />
           </button>
+          {/* Back sits with the title it returns from, not on a row of its own above the page. */}
+          {c.backLabel && <button type="button" className="icon-btn back-btn" aria-label={`Back to ${c.backLabel}`} title={`Back to ${c.backLabel}`} onClick={c.back}><Icon name="chevronLeft" size={20} /></button>}
           <div className="topbar-heading">
             <Crumbs title={head?.title ?? SCREENS[c.screen].title} eyebrow={head?.eyebrow} lead={<li className="app"><span title={`${APP.displayName} · ${APP.version}`}>Insurance Limit Control</span></li>} />
             <h1>{head?.title ?? SCREENS[c.screen].title}</h1>
           </div>
         </div>
         <div className="top-right">
-          {c.perms.screens.includes("alerts") && (
-            <button type="button" className="round-btn" aria-label={`Open alerts${c.openAlerts ? `, ${c.openAlerts} open` : ""}`} title="Open alerts" onClick={() => { c.setAlertTab("alerts"); c.go("alerts"); }}>
-              <Icon name="bell" size={20} />{c.openAlerts > 0 && <span className="dot" data-open-count>{c.openAlerts}</span>}
-            </button>
-          )}
+          {c.perms.screens.includes("alerts") && <Notifications />}
           <div className="profile-chip" title={c.role.label}><span className="avatar">{initials}</span><div><b>{c.userName}</b><span>{c.role.buId ? c.names.bu(c.role.buId) : "All business units"}</span></div></div>
         </div>
       </header>
@@ -56,6 +54,48 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
     </div>
     </HeadContext.Provider>
+  );
+}
+
+/** The bell: a panel with the newest open alerts; one opens that alert, the footer opens the Alerts list. */
+function Notifications() {
+  const c = useData();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", out); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", out); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  const list = c.alertsInScope.filter(c.isOpen), shown = list.slice(0, 6), n = c.openAlerts;
+  const toList = () => { setOpen(false); c.setAlertTab("alerts"); c.go("alerts"); };
+  const toAlert = (id: string) => {
+    setOpen(false); c.setAlertTab("alerts");
+    if (c.screen === "alerts") c.deepen("Alerts", true).set("alertId", id); else c.go("alerts")?.set("alertId", id);
+  };
+  return (
+    <div className="notif" ref={ref}>
+      <button type="button" className="round-btn" aria-haspopup="dialog" aria-expanded={open} aria-label={`Notifications${n ? `, ${n} open alerts` : ""}`} title="Notifications" onClick={() => setOpen(!open)}>
+        <Icon name="bell" size={20} />{n > 0 && <span className="dot" data-open-count>{n > 99 ? "99+" : n}</span>}
+      </button>
+      {open && (
+        <div className="notif-panel" role="dialog" aria-label="Notifications">
+          <div className="np-head"><b>Notifications</b><span>{n ? `${n} open alert${n === 1 ? "" : "s"}` : "All caught up"}</span></div>
+          {!shown.length ? <p className="np-empty">No open alerts. New ones show here until someone acknowledges them.</p> : (
+            <ul>{shown.map((a) => (
+              <li key={a.id}><button type="button" onClick={() => toAlert(a.id)}>
+                <span className="np-top"><AlertTypeChip t={a.type} sm /><span className="np-id">{a.id}</span><span className="np-day">{shortDay(a.day)}</span></span>
+                <span className="np-where">{c.names.account(a.accountId)} · {c.names.bu(a.buId)} · {GROUP_LABEL[a.group]}</span>
+                <span className="np-text">{a.trigger}</span>
+              </button></li>
+            ))}</ul>
+          )}
+          <button type="button" className="np-all" onClick={toList}>{list.length > shown.length ? `View all ${list.length} open alerts` : "Open Alerts"}<Icon name="chevronRight" size={16} /></button>
+        </div>
+      )}
+    </div>
   );
 }
 

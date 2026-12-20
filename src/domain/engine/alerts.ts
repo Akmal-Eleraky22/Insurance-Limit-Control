@@ -88,9 +88,9 @@ const severityOf = (t: AlertType) => (t === "overLimit" || t === "expectedOverLi
  * covers the alert. A level alert goes to the subscription that raised it; a limit alert to subscriptions without a level scope.
  */
 export function subscriptionsFor(subs: AlertSubscription[], a: Pick<Alert, "accountId" | "buId" | "group" | "type" | "subscriptionId">): AlertSubscription[] {
-  return subs.filter((s) =>
-    s.active && s.type === "instant" && s.sendWhen === a.type &&
-    (a.subscriptionId ? s.id === a.subscriptionId : !hasLevel(s) && matches(s, a.accountId, a.buId, a.group)));
+  // The subscription that raised an alert stays its sender after it closes (a subscription closes once its alert is sent).
+  if (a.subscriptionId) return subs.filter((s) => s.id === a.subscriptionId);
+  return subs.filter((s) => s.active && s.type === "instant" && s.sendWhen === a.type && !hasLevel(s) && matches(s, a.accountId, a.buId, a.group));
 }
 
 /** People who receive an alert from a subscription. Doctor-level alerts reach only the Insurance team and OPD Coordinators. */

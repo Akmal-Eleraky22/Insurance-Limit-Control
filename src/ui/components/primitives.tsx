@@ -120,10 +120,11 @@ export function PageHead({ title, sub, children, eyebrow }: { title: string; sub
   useLayoutEffect(() => { setHead?.({ title, eyebrow }); return () => setHead?.(null); }, [title, eyebrow]);
   // Without the app header around it (no provider) the title stays here.
   const own = !setHead;
-  if (!own && !c.backLabel && !sub && !children) return null;
+  // Inside the app header, Back sits beside the title there (see `Shell`).
+  if (!own && !sub && !children) return null;
   return (
     <header className="page-head">
-      {c.backLabel && <button type="button" className="btn icon-only" aria-label={`Back to ${c.backLabel}`} title={`Back to ${c.backLabel}`} onClick={c.back}><Icon name="chevronLeft" size={20} /></button>}
+      {own && c.backLabel && <button type="button" className="btn icon-only" aria-label={`Back to ${c.backLabel}`} title={`Back to ${c.backLabel}`} onClick={c.back}><Icon name="chevronLeft" size={20} /></button>}
       <div className="ph-copy">{own && <h1>{title}</h1>}{sub && <p>{sub}</p>}</div>
       {children && <div className="acts">{children}</div>}
     </header>
