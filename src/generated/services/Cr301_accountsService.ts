@@ -8,7 +8,6 @@ import type { GetEntityMetadataOptions, EntityMetadata } from '@microsoft/power-
 import type { IGetOptions, IGetAllOptions } from '../models/CommonModels';
 import type { IOperationResult } from '@microsoft/power-apps/data';
 import { dataSourcesInfo } from '../../../.power/schemas/appschemas/dataSourcesInfo';
-import { deserializeMultiSelectPicklistFields, serializeMultiSelectPicklistFields } from '@microsoft/power-apps/data';
 import { getClient } from '@microsoft/power-apps/data';
 
 
@@ -16,28 +15,21 @@ export class Cr301_accountsService {
   private static readonly dataSourceName = 'cr301_accounts';
 
   private static readonly client = getClient(dataSourcesInfo);
-  private static readonly multiSelectPicklistFields = ['aamd_tag', 'ats_productinterestcategory', 'ats_productsubcategory', 'ms_coveredclass', 'ms_insurance_company', 'ms_opportunityprofiling', 'ms_servicelinescovered', 'ms_servicesaccount', 'ms_targetdiagnosisc'] as const;
 
   public static async create(record: Omit<Cr301_accountsBase, 'cr301_accountid'>): Promise<IOperationResult<Cr301_accounts>> {
-    const result = await Cr301_accountsService.client.createRecordAsync<Record<string, unknown>, Cr301_accounts>(
+    const result = await Cr301_accountsService.client.createRecordAsync<Omit<Cr301_accountsBase, 'cr301_accountid'>, Cr301_accounts>(
       Cr301_accountsService.dataSourceName,
-      serializeMultiSelectPicklistFields(record as unknown as Record<string, unknown>, Cr301_accountsService.multiSelectPicklistFields)
+      record
     );
-    if (result.data) {
-      deserializeMultiSelectPicklistFields(result.data as unknown as Record<string, unknown>, Cr301_accountsService.multiSelectPicklistFields);
-    }
     return result;
   }
 
   public static async update(id: string, changedFields: Partial<Omit<Cr301_accountsBase, 'cr301_accountid'>>): Promise<IOperationResult<Cr301_accounts>> {
-    const result = await Cr301_accountsService.client.updateRecordAsync<Record<string, unknown>, Cr301_accounts>(
+    const result = await Cr301_accountsService.client.updateRecordAsync<Partial<Omit<Cr301_accountsBase, 'cr301_accountid'>>, Cr301_accounts>(
       Cr301_accountsService.dataSourceName,
       id,
-      serializeMultiSelectPicklistFields(changedFields as unknown as Record<string, unknown>, Cr301_accountsService.multiSelectPicklistFields)
+      changedFields
     );
-    if (result.data) {
-      deserializeMultiSelectPicklistFields(result.data as unknown as Record<string, unknown>, Cr301_accountsService.multiSelectPicklistFields);
-    }
     return result;
   }
 
@@ -53,9 +45,6 @@ export class Cr301_accountsService {
       id,
       options
     );
-    if (result.data) {
-      deserializeMultiSelectPicklistFields(result.data as unknown as Record<string, unknown>, Cr301_accountsService.multiSelectPicklistFields);
-    }
     return result;
   }
 
@@ -64,7 +53,6 @@ export class Cr301_accountsService {
       Cr301_accountsService.dataSourceName,
       options
     );
-    result.data?.forEach(record => deserializeMultiSelectPicklistFields(record as unknown as Record<string, unknown>, Cr301_accountsService.multiSelectPicklistFields));
     return result;
   }
 

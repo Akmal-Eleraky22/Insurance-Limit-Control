@@ -1,7 +1,7 @@
 import { fmtDay, iso } from "../../../domain/calendar";
 import { avgWord, GROUP_LABEL, unitWord } from "../../../domain/constants";
 import { filterLines, totals } from "../../../domain/engine/drill";
-import { detailTotals, snapshotPatientsOn } from "../../../domain/engine/snapshots";
+import { detailTotals } from "../../../domain/engine/snapshots";
 import { avg, int, sar } from "../../../domain/format";
 import { useData } from "../../../state/AppStore";
 import { Button, Card, Empty, Kpi, StatusChip, TONE_OF } from "../../components/primitives";
@@ -13,8 +13,6 @@ export function KeyStrip() {
   const snap = c.source === "snapshot";
   const er = g === "OPD_ER" && !snap ? totals(filterLines(c.x, { vt: "R" }, c.asof), 0).C : 0;
   const all = totals(filterLines(c.x, {}, c.asof), 0), both = g === "OPD_ER" ? all.bothOpdEr : 0;
-  // INP and ICU count patient-nights, so the patients are counted separately: from the stays, or on snapshots from the summary's unique patients.
-  const people = g === "OPD_ER" ? m.N : snap ? snapshotPatientsOn(c.x, c.asof) ?? 0 : new Set(filterLines(c.x, {}, c.asof).map((l) => l.patientId)).size;
   // Snapshots: the OPD / ER split of the charge comes from the details of the same DataDate.
   const split = snap && c.detail.date === iso(c.asof) && c.detail.lines.length ? detailTotals(c.detail.lines).byVt : null;
   const patientsSub = snap ? "OPD + ER, counted once" : `Each patient counted once · ${int(both)} seen in both OPD and ER`;
@@ -23,7 +21,6 @@ export function KeyStrip() {
     <div className="kpis">
       <Kpi label={avgWord(g)} value={avg(m.avg)} tone={TONE_OF[m.status] === "muted" ? "muted" : TONE_OF[m.status] as "ok"} icon="gauge" sub={`Limit ${avg(c.rule!.limit)}`} extra={<StatusChip s={m.status} sm />} />
       <Kpi label={unitWord(g)} value={int(m.N)} icon={g === "OPD_ER" ? "users" : "bed"} sub={g === "OPD_ER" ? patientsSub : undefined} />
-      {g !== "OPD_ER" && <Kpi label="Patients" value={int(people)} icon="users" sub={`${people ? (m.N / people).toFixed(2) : "—"} nights per patient`} />}
       <Kpi label="Charge" value={sar(m.C)} icon="coins" sub={chargeSub} />
       <Kpi label="Limit total" value={sar(m.ceiling)} icon="target" sub={`${int(m.N)} × ${avg(c.rule!.limit)}`} />
       <Kpi label={over ? "Loss to date" : "Room left"} value={sar(over ? m.loss : m.headroom)} tone={over ? "bad" : "ok"} icon={over ? "alert" : "checkCircle"} sub={over ? "Not claimable" : undefined} />

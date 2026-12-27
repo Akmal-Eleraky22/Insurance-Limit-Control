@@ -115,7 +115,7 @@
           "type": "string",
           "title": "Charge Per Night",
           "x-ms-dataverse-attribute": "ilc_chargepernight",
-          "x-ms-dataverse-type": "IntegerType",
+          "x-ms-dataverse-type": "DecimalType",
           "x-ms-schema-name": "ilc_ChargePerNight"
         },
         "ilc_chargeperuniquepatient1": {

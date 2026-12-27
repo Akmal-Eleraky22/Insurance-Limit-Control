@@ -28,6 +28,7 @@ export interface Ilc_chargeperuniquepatientdetailsesBase {
   ilc_doctorpatientnights?: number;
   ilc_doctoruniquepatients?: number;
   ilc_medicaldepartment?: string;
+  ilc_servicedayscharged?: number;
   ilc_serviceid?: number;
   ilc_servicename?: string;
   ilc_specialty?: string;

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 
 /**
- * On phones every data table is shown as one card per row (see "Tables as cards" in app.css), so nothing scrolls sideways.
+ * On phones and small windows (900 px and under) every data table is shown as one card per row (see "Tables as cards" in app.css), so nothing scrolls sideways.
  * A card needs the column name of each cell, and the table markup only has it in the header: it is copied onto the cells
  * here as data-label. data-wide marks a cell that takes the whole card width (long text, buttons, inputs).
  * A table can stay a table on phones with data-stack="off".
@@ -69,7 +69,8 @@ function decorate(t: HTMLTableElement) {
 export function useStackedTables() {
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
-    const phone = window.matchMedia("(max-width: 640px)");
+    // Same width as the card layout in app.css (a phone, a small window, a tablet held upright).
+    const phone = window.matchMedia("(max-width: 900px)");
     let frame = 0;
     const run = () => { frame = 0; if (phone.matches) document.querySelectorAll<HTMLTableElement>("table.dt").forEach(decorate); };
     const queue = () => { if (!frame) frame = requestAnimationFrame(run); };

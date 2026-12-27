@@ -11,6 +11,7 @@ import type { SetupCollection, SetupSingleton } from "../data/repositories";
 import { DIM, fmtISO, iso, isoToDay, MONTH, monthOfIso, setMonth, todayDay, todayIso } from "../domain/calendar";
 import { GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, registerValueNames, TEAM_AUDIENCE, valName } from "../domain/constants";
 import { alertMessages, alertRaisedEntries, operationalAlerts, sortAlerts, subscriptionAlerts } from "../domain/engine/alerts";
+import { actionLogNote } from "../domain/engine/actionLog";
 import { fieldValue, level, pathText } from "../domain/engine/drill";
 import { simulateExecution, type ExecutionResult } from "../domain/engine/execution";
 import { dayRows, evaluate, ruleOnDay, type Evaluation } from "../domain/engine/limits";
@@ -429,11 +430,19 @@ function useAppState() {
     const nextFields = target === screen && !opt.reset && !opt.fresh ? new Map(fields) : new Map<string, unknown>();
     // A deeper view of the same screen (opening a drill-down row) starts a new history entry, which remounts the screen: keep the reader where they were.
     const sameView = target === screen && !opt.reset && !opt.fresh && !opt.top, keepY = window.scrollY;
+    // A table with its own scroll box (the drill-down) is rebuilt too: remember how far each one was scrolled, in page order.
+    const inner = sameView ? [...document.querySelectorAll<HTMLElement>(".stage .tw, .stage .fill-scroll")].map((e) => e.scrollTop) : [];
     setFields(nextFields);
     setBackLabel(label);
     setScreen(target);
-    if (sameView) requestAnimationFrame(() => window.scrollTo(0, keepY));
-    else window.scrollTo(0, 0);
+    if (sameView) {
+      const keep = () => {
+        window.scrollTo(0, keepY);
+        const now = document.querySelectorAll<HTMLElement>(".stage .tw, .stage .fill-scroll");
+        if (now.length === inner.length) inner.forEach((y, i) => { if (y > 0) now[i].scrollTop = y; });
+      };
+      requestAnimationFrame(() => { keep(); requestAnimationFrame(keep); });
+    } else window.scrollTo(0, 0);
     return nextFields;
   };
   /**
@@ -603,7 +612,7 @@ function useAppState() {
         title: `Action ${id} assigned: ${a.type}`,
         body: `${where}${pathText(a.scope, valName) && a.owner !== "Contact Center" ? ", " + pathText(a.scope, valName) : ""}. ${a.direction || "No direction"}. Due ${a.due}. Clinically necessary care is never delayed or reduced for financial reasons.`,
       });
-      await logActivity(data, [{ event: "Action created", recordType: "Action", record: id, field: "Owner", old: "", new: a.owner, note: `${a.type}${a.alertId ? " · from " + a.alertId : ""}` }]);
+      await logActivity(data, [{ event: "Action created", recordType: "Action", record: id, field: "Owner", old: "", new: a.owner, note: actionLogNote(a, undefined, names, [["Action type", a.type]]) }]);
       await reloadOps(data);
       say(`Action created: ${id} sent to ${a.owner}.`);
     });
@@ -641,7 +650,7 @@ function useAppState() {
         // Who sent it is the batch's Created by in Dataverse (the flow shows it); the name only says when and how many.
         const name = `Actions · ${sentAt} · ${items.length} ${items.length === 1 ? "action" : "actions"}`;
         const { count } = await data.repos.operations.sendActionBatch(name, items);
-        await logActivity(data, items.map(({ action: a }) => ({ event: "Action created" as const, recordType: "Action", record: a.type, field: "Owner", old: "", new: a.owner, note: `Sent in "${name}"` })));
+        await logActivity(data, items.map(({ action: a }, i) => ({ event: "Action created" as const, recordType: "Action", record: a.type, field: "Owner", old: "", new: a.owner, note: actionLogNote(pending[i].action, pending[i].figures, names) })));
         await reloadOps(data);
         return count;
       });

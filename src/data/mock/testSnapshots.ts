@@ -96,13 +96,13 @@ export function createTestSnapshots(feed: DotcareFeed, setup: Setup, contractors
         };
         const docPat = distinct((l) => l.doctor, (l) => l.patientId), specPat = distinct((l) => l.specialty, (l) => l.patientId);
         const docNight = distinct((l) => l.doctor, (l) => l.u), specNight = distinct((l) => l.specialty, (l) => l.u);
-        const g = new Map<string, { l: ResolvedLine; patients: Set<string>; charge: number }>();
+        const g = new Map<string, { l: ResolvedLine; patients: Set<string>; nights: Set<string>; charge: number }>();
         blk.lines.forEach((l) => {
           if (l.day > day) return;
           const k = [blk.dept(l), l.specialty, l.doctor, l.service].join("|");
-          const r = g.get(k) || { l, patients: new Set<string>(), charge: 0 };
+          const r = g.get(k) || { l, patients: new Set<string>(), nights: new Set<string>(), charge: 0 };
           r.charge += l.amount;
-          if (l.status === "active") r.patients.add(l.patientId);
+          if (l.status === "active") { r.patients.add(l.patientId); r.nights.add(l.u); }
           g.set(k, r);
         });
         g.forEach((r, k) => out.push({
@@ -110,7 +110,7 @@ export function createTestSnapshots(feed: DotcareFeed, setup: Setup, contractors
           doctorKey: b.doctorKey.get(r.l.doctor) || "", doctorName: r.l.doctor, serviceId: b.serviceId.get(r.l.service) || "", serviceName: r.l.service,
           charge: r.charge, uniquePatients: r.patients.size,
           doctorPatients: docPat.get(r.l.doctor)?.size ?? 0, specialtyPatients: specPat.get(r.l.specialty)?.size ?? 0,
-          ...(night ? { doctorNights: docNight.get(r.l.doctor)?.size ?? 0, specialtyNights: specNight.get(r.l.specialty)?.size ?? 0 } : {}),
+          ...(night ? { doctorNights: docNight.get(r.l.doctor)?.size ?? 0, specialtyNights: specNight.get(r.l.specialty)?.size ?? 0, serviceDays: r.nights.size } : {}),
           createdOn: loadedOn(day),
         }));
       });

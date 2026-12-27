@@ -6,6 +6,8 @@ export const GROUP_LABEL: Record<LimitGroup, string> = { OPD_ER: "OPD & ER", INP
 
 /** The calculation model is fixed per group. It is not a setting. */
 export const GROUP_UNIT: Record<LimitGroup, CountingUnit> = { OPD_ER: "patient", INP: "night", ICU: "night" };
+/** The highest limit a rule accepts (SAR per patient or night). Today's limits are 1,000 to 6,500; this only stops a typing slip such as an extra run of zeros. */
+export const MAX_RULE_LIMIT = 1_000_000;
 
 export const GROUP_FORMULA: Record<LimitGroup, string> = {
   OPD_ER: "Total OPD and ER charges ÷ unique patients across OPD and ER (one shared limit; a patient seen in both counts once)",

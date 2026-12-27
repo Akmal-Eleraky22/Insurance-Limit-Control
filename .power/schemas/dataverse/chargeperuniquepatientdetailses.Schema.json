@@ -196,6 +196,13 @@
           "x-ms-schema-name": "ilc_MedicalDepartment",
           "maxLength": 100
         },
+        "ilc_servicedayscharged": {
+          "type": "string",
+          "title": "Service Days Charged",
+          "x-ms-dataverse-attribute": "ilc_servicedayscharged",
+          "x-ms-dataverse-type": "IntegerType",
+          "x-ms-schema-name": "ilc_ServiceDaysCharged"
+        },
         "ilc_serviceid": {
           "type": "string",
           "title": "Service ID",

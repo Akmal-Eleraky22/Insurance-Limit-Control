@@ -314,10 +314,18 @@ export interface DetailLine {
   doc: string;
   svc: string;
   charge: number;
-  /** Distinct patients within this row only. 0 for INP and ICU, whose rows have no patient-nights of their own (see nOk). */
+  /**
+   * This row's own count (one doctor, one service, one medical department): OPD & ER distinct patients; INP and ICU the patient-nights
+   * the service was charged in this row (Service Days Charged). 0 for an INP / ICU row whose load did not fill it (see nOk).
+   */
   n: number;
-  /** True when `n` is the count the limit uses for this row: OPD & ER patients. False for INP and ICU rows (counted per patient-night). */
+  /** True when `n` is the count the limit uses for this row: OPD & ER patients, or INP / ICU nights once Service Days Charged is loaded. */
   nOk: boolean;
+  /**
+   * True when `n` is a night count that can be added across the rows of ONE service (INP and ICU). It cannot be added across different
+   * services, or across the services of a doctor: one night carries many services, so it would be counted once per service.
+   */
+  nAdd: boolean;
   /**
    * The exact count of the whole doctor / specialty this row belongs to (patients, or patient-nights for INP and ICU), repeated on
    * each of its rows. Null when the load did not fill it.
@@ -376,15 +384,15 @@ export function resolveDetails(rows: SnapshotDetailRow[], setup: Setup): { lines
     if (!acct) noteUnmapped(unmapped, "Account", accountLabel(d), day, d.charge, "Contractor or Account Name in Charge Per Unique Patient Details");
     if (!dm) noteUnmapped(unmapped, "Department", d.medicalDepartment, day, d.charge, `Medical department in Charge Per Unique Patient Details · contractor ${d.contractor}`);
     if (!acct || !dm) return;
-    // INP and ICU rows are kept: their charge adds up, and the exact doctor / specialty nights give the counts. A single INP / ICU
-    // row has no nights of its own, so its own count (n) is not used (nOk false).
+    // INP and ICU rows are kept: their charge adds up, the exact doctor / specialty nights give the counts of a whole doctor or specialty,
+    // and Service Days Charged (27 Dec) is the row's own patient-nights. A row of a load that did not fill it has no count of its own (nOk false).
     const night = GROUP_UNIT[dm.limitGroup] === "night";
     const doc = d.doctorKey ? doctorValue(d.doctorKey) : "", svc = d.serviceId ? serviceValue(d.serviceId) : "";
     if (doc) names.set(doc, d.doctorName || doc);
     if (svc) names.set(svc, d.serviceName || svc);
     lines.push({
       id: d.id, accountId: acct.id, group: dm.limitGroup, vt: night ? (dm.limitGroup === "ICU" ? (isCcu(d.medicalDepartment) ? "U" : "C") : "I") : vtOfMedicalDepartment(d.medicalDepartment), medicalDepartment: d.medicalDepartment, spec: d.specialty || "", doc, svc, charge: d.charge,
-      n: night ? 0 : d.uniquePatients, nOk: !night,
+      n: night ? d.serviceDays ?? 0 : d.uniquePatients, nOk: night ? d.serviceDays != null : true, nAdd: night && d.serviceDays != null,
       docN: (night ? d.doctorNights : d.doctorPatients) ?? null, specN: (night ? d.specialtyNights : d.specialtyPatients) ?? null,
       bu: d.buId || "",
     });
@@ -451,14 +459,16 @@ export interface DetailCutRow {
 
 /**
  * Group detail lines by one field. Charge adds up exactly. Patients (or nights), average and over/under are exact when:
- *   - the row is ONE source row of an OPD & ER limit (its own distinct patients), or
+ *   - the row is ONE source row (OPD & ER: its own distinct patients; INP and ICU: its own patient-nights, Service Days Charged), or
  *   - the field is a doctor or a specialty and the rows carry the exact count of the whole doctor / specialty, and the group holds
- *     EVERY row of that doctor / specialty (`universe`: all the rows of the limit before any filter). The count repeats on each
- *     row of the doctor, so it is taken once per business unit (a patient seen in two units counts once in each, as in the summary).
+ *     EVERY row of it (`universe`: all the rows of the limit before any filter). The count repeats on each row, so it is taken once
+ *     per business unit (a patient seen in two units counts once in each, as in the summary), or
+ *   - the field is a service of an INP or ICU limit and every row has its own nights: the nights of one service add up across its rows
+ *     (doctors). Only a night on which two doctors both charged the same service is counted twice.
  * Otherwise adding the rows would count a patient once per row, so the count stays empty.
  */
 export function detailCut(lines: DetailLine[], field: ScopeField, L: number, universe: DetailLine[] = lines): DetailCutRow[] {
-  type Acc = { n: number; rows: number; charge: number; byVt: { E: number; R: number }; one: boolean; counted: boolean; byBu: Map<string, number> };
+  type Acc = { n: number; rows: number; charge: number; byVt: { E: number; R: number }; one: boolean; add: boolean; counted: boolean; byBu: Map<string, number> };
   const whole = field === "doc" || field === "spec";
   const countOf = (l: DetailLine) => (field === "doc" ? l.docN : l.specN);
   const inUniverse = new Map<string, number>();
@@ -466,12 +476,13 @@ export function detailCut(lines: DetailLine[], field: ScopeField, L: number, uni
   const g = new Map<string, Acc>();
   lines.forEach((l) => {
     const v = fieldOf(l, field);
-    const r = g.get(v) || { n: 0, rows: 0, charge: 0, byVt: { E: 0, R: 0 }, one: true, counted: true, byBu: new Map<string, number>() };
+    const r = g.get(v) || { n: 0, rows: 0, charge: 0, byVt: { E: 0, R: 0 }, one: true, add: true, counted: true, byBu: new Map<string, number>() };
     r.n += l.n;
     r.rows++;
     r.charge += l.charge;
     r.byVt[l.vt === "R" ? "R" : "E"] += l.charge;
     if (!l.nOk) r.one = false;
+    if (!l.nAdd) r.add = false;
     const c = whole && v ? countOf(l) : null;
     if (c == null) r.counted = false;
     else r.byBu.set(l.bu, Math.max(r.byBu.get(l.bu) || 0, c));
@@ -481,7 +492,8 @@ export function detailCut(lines: DetailLine[], field: ScopeField, L: number, uni
   return [...g.entries()].map(([v, r]) => {
     const single = r.rows === 1 && r.one;
     const counted = !single && whole && r.counted && r.rows === (inUniverse.get(v) || 0);
-    const exact = single || counted;
+    const summed = !single && !counted && field === "svc" && v !== "" && r.add;
+    const exact = single || counted || summed;
     const n = counted ? [...r.byBu.values()].reduce((a, b) => a + b, 0) : r.n;
     return { v, n, rows: r.rows, charge: r.charge, exact, avg: exact && n > 0 ? r.charge / n : null, contribution: exact ? r.charge - L * n : null, share: total ? r.charge / total : null, byVt: r.byVt };
   }).sort((a, b) => b.charge - a.charge || (a.v < b.v ? -1 : 1));

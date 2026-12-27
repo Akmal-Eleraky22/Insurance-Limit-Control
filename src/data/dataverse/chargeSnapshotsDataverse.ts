@@ -23,6 +23,10 @@
  *   details  ilc_doctoruniquepatients, ilc_specialtyuniquepatients, ilc_doctorpatientnights, ilc_specialtypatientnights:
  *            the exact count of the whole doctor or specialty, repeated on each of its rows
  *   patients ilc_chargeperpatient (Charge Per Patient): one row per patient, read by the Patients screen only (loadPatients)
+ *
+ * Added on 27 Dec:
+ *   details  ilc_servicedayscharged: the patient-nights of the row itself (doctor, service, medical department), INP and ICU.
+ *            It differs from row to row, so it adds up across the rows of one service but not across services.
  */
 import { Ilc_chargeperpatientsService } from "../../generated/services/Ilc_chargeperpatientsService";
 import { Ilc_chargeperuniquepatientdetailsesService } from "../../generated/services/Ilc_chargeperuniquepatientdetailsesService";
@@ -96,7 +100,7 @@ export class DataverseChargeSnapshotRepository implements ChargeSnapshotReposito
 
   async loadDetails(dataDate: string): Promise<SnapshotDetailRow[]> {
     const rows = await readAll("Charge Per Unique Patient Details", (o) => Ilc_chargeperuniquepatientdetailsesService.getAll(o), {
-      select: ["ilc_chargeperuniquepatientdetailsid", "ilc_datadate", "ilc_contractorname", "ilc_medicaldepartment", "ilc_specialty", "ilc_doctorkey", "ilc_doctorname", "ilc_serviceid", "ilc_servicename", "ilc_charge", "ilc_uniquepatient", "ilc_doctoruniquepatients", "ilc_specialtyuniquepatients", "ilc_doctorpatientnights", "ilc_specialtypatientnights", "createdon", "_ilc_businessunit_value", "_ilc_accountname_value"],
+      select: ["ilc_chargeperuniquepatientdetailsid", "ilc_datadate", "ilc_contractorname", "ilc_medicaldepartment", "ilc_specialty", "ilc_doctorkey", "ilc_doctorname", "ilc_serviceid", "ilc_servicename", "ilc_charge", "ilc_uniquepatient", "ilc_doctoruniquepatients", "ilc_specialtyuniquepatients", "ilc_doctorpatientnights", "ilc_specialtypatientnights", "ilc_servicedayscharged", "createdon", "_ilc_businessunit_value", "_ilc_accountname_value"],
       filter: dateFilter(dataDate, dataDate),
     });
     const out: SnapshotDetailRow[] = [];
@@ -110,7 +114,7 @@ export class DataverseChargeSnapshotRepository implements ChargeSnapshotReposito
         charge: num(r.ilc_charge), uniquePatients: num(r.ilc_uniquepatient),
         // A missing count stays undefined (not 0): the drill-down then keeps "—" instead of showing a wrong 0.
         doctorPatients: opt(r.ilc_doctoruniquepatients), specialtyPatients: opt(r.ilc_specialtyuniquepatients),
-        doctorNights: opt(r.ilc_doctorpatientnights), specialtyNights: opt(r.ilc_specialtypatientnights),
+        doctorNights: opt(r.ilc_doctorpatientnights), specialtyNights: opt(r.ilc_specialtypatientnights), serviceDays: opt(r.ilc_servicedayscharged),
         createdOn: text(r.createdon),
         buId: text(r._ilc_businessunit_value), accountName: text(r.ilc_accountnamename), accountRef: text(r._ilc_accountname_value),
       });

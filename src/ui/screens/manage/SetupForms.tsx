@@ -7,7 +7,7 @@
  */
 import { useMemo, useState, type ReactNode } from "react";
 import { fmtISO } from "../../../domain/calendar";
-import { FIELD, GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, TEAMS } from "../../../domain/constants";
+import { FIELD, GROUP_LABEL, GROUP_UNIT, LIMIT_GROUPS, MAX_RULE_LIMIT, TEAMS } from "../../../domain/constants";
 import { overlap } from "../../../domain/engine/limits";
 import { codeRegistry, validateDotcareCode } from "../../../domain/engine/mapping";
 import type { Account, ActionType, ActivityEvent, BuMapping, CareUnit, DepartmentMapping, DotcareCodeType, GeneralSettings, LimitGroup, LimitRule, ScopeField, ThresholdDefaults } from "../../../domain/types";
@@ -167,7 +167,8 @@ export function RuleForm({ rec, preset, onClose }: { rec?: LimitRule; preset?: {
   const showBu = !!rec && rec.buId !== "All";
   const [f, setF] = useState<LimitRule>(rec || { id: nextId(s.rules, "LR-"), accountId: preset?.accountId ?? s.accounts[0]?.id ?? "", buId: "All", group: preset?.group ?? "OPD_ER", limit: NOT_TYPED, ...s.defaults, from: "2026-12-01", to: "", status: "Active" });
   const ov = f.from ? overlap(s, f, rec?.id) : null;
-  const ovMsg = ov && (ov.buId === f.buId ? "Another rule already covers these dates. Set its Valid to first." : `Rule ${ov.id} is for ${ov.buId === "All" ? "all business units" : c.names.bu(ov.buId)} and covers the same dates. A rule for all business units cannot run alongside a rule for one business unit. Set its Valid to first${showBu ? ", or choose the same business unit" : ""}.`);
+  // The check only looks at this account's rules of the same limit group (OPD & ER with OPD & ER, INP with INP, ICU with ICU), and the message says which one.
+  const ovMsg = ov && (ov.buId === f.buId ? `Rule ${ov.id} (${GROUP_LABEL[ov.group]}, ${fmtISO(ov.from)}${ov.to ? ` to ${fmtISO(ov.to)}` : " onwards"}) already covers these dates. Set its Valid to first.` : `Rule ${ov.id} (${GROUP_LABEL[ov.group]}) is for ${ov.buId === "All" ? "all business units" : c.names.bu(ov.buId)} and covers the same dates. A rule for all business units cannot run alongside a rule for one business unit. Set its Valid to first${showBu ? ", or choose the same business unit" : ""}.`);
   // The end of a rule cannot be before its start.
   const backwards = !!f.from && !!f.to && f.to < f.from;
   const name = `${acct.nameOf(f.accountId)} · ${f.buId === "All" ? "All business units" : c.names.bu(f.buId)} · ${GROUP_LABEL[f.group]}`;
@@ -176,7 +177,7 @@ export function RuleForm({ rec, preset, onClose }: { rec?: LimitRule; preset?: {
       labels={{ accountId: "Account", buId: "Business unit", group: "Limit group", limit: "Limit per patient or night (SAR)", amber: "Warning from (% of limit)", red: "Over limit from (% of limit)", min: "Patients or nights needed for a status", rush: "Busy day above (% of a normal day)", from: "Valid from", to: "Valid to" }}
       rules={{
         account: !f.accountId && "Please choose an account.",
-        limit: numberError(f.limit, { what: "the limit in SAR", above: 0, decimals: 2 }),
+        limit: numberError(f.limit, { what: "the limit in SAR", above: 0, decimals: 2 }) || (isNum(f.limit) && f.limit > MAX_RULE_LIMIT && `The limit can't be more than ${MAX_RULE_LIMIT.toLocaleString("en-GB")} SAR per patient or night. Check for an extra zero.`),
         ...thresholdRules(f),
         from: !f.from ? "Please pick the day this rule starts." : backwards,
         to: backwards ? `Valid to can't be before Valid from (${fmtISO(f.from)}). Pick ${fmtISO(f.from)} or a later day, or clear the date to keep the rule running.` : ovMsg,

@@ -414,6 +414,12 @@ export interface SnapshotDetailRow {
   specialtyPatients?: number;
   doctorNights?: number;
   specialtyNights?: number;
+  /**
+   * Service Days Charged (ilc_servicedayscharged, added 27 Dec): the patient-nights on which this row's service was charged (one doctor,
+   * one service, one medical department). It differs from row to row, unlike the doctor and specialty counts. It is the row's own night
+   * count, so INP and ICU use it (OPD & ER count patients, from UniquePatient).
+   */
+  serviceDays?: number;
   createdOn: string;
   /** Same as on the summary rows. */
   buId?: string;

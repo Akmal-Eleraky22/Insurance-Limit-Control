@@ -7,11 +7,6 @@ export const Ilc_subscriptionrecipientsstatecode = {
   1: 'Inactive'
 } as const;
 export type Ilc_subscriptionrecipientsstatecode = keyof typeof Ilc_subscriptionrecipientsstatecode;
-export const Ilc_subscriptionrecipientsstatuscode = {
-  1: 'Active',
-  2: 'Inactive'
-} as const;
-export type Ilc_subscriptionrecipientsstatuscode = keyof typeof Ilc_subscriptionrecipientsstatuscode;
 
 export interface Ilc_subscriptionrecipientsBase {
   "ilc_Alertsubscription@odata.bind": string;
@@ -21,7 +16,7 @@ export interface Ilc_subscriptionrecipientsBase {
   importsequencenumber?: number;
   overriddencreatedon?: string;
   statecode: Ilc_subscriptionrecipientsstatecode;
-  statuscode?: Ilc_subscriptionrecipientsstatuscode;
+  statuscode?: string;
   timezoneruleversionnumber?: number;
   utcconversiontimezonecode?: number;
 }

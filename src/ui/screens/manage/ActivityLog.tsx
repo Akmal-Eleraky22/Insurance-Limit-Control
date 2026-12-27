@@ -1,4 +1,5 @@
 import { DIM, iso, isoToDay } from "../../../domain/calendar";
+import { parseActionNote } from "../../../domain/engine/actionLog";
 import type { ActivityEvent } from "../../../domain/types";
 import { useData, useViewState } from "../../../state/AppStore";
 import { DateInput } from "../../components/pickers";
@@ -7,6 +8,36 @@ import { Pagination, usePagination } from "../../components/Pagination";
 
 /** A long value shows two lines and the whole text on hover, so every record is the same height. */
 const clamp = (t: string) => <div className="clamp" title={t}>{t}</div>;
+
+const WHERE = ["Account", "Business unit", "Limit group"], ROW = ["Specialty", "Doctor", "Diagnosis", "Service"];
+const FIGURES = ["Patients", "Charge (SAR)", "Average", "Over / under (SAR)"];
+
+/**
+ * A new action's note lists everything it was made on, in four short lines: where (account · unit · group), which row
+ * (specialty, doctor, diagnosis, service), what was decided (direction, who, due date) and how the row stood (the figures).
+ * Any other note is the usual two lines.
+ */
+function Note({ text }: { text: string }) {
+  const pairs = parseActionNote(text);
+  if (!pairs) return clamp(text || "—");
+  const get = (names: string[]) => pairs.filter((p) => names.includes(p.label));
+  const where = get(WHERE), row = get(ROW), figs = get(FIGURES);
+  const decided = pairs.filter((p) => ![...WHERE, ...ROW, ...FIGURES].includes(p.label));
+  const items = (ps: typeof pairs) => ps.map((p, i) => <span key={i} className="ld-item"><small>{p.label}</small> <b>{p.value}</b></span>);
+  return (
+    <div className="log-details" title={text}>
+      {where.length > 0 && <div className="ld-where">{where.map((p) => <span key={p.label} title={p.label}>{p.value}</span>)}</div>}
+      {row.length > 0 && <div className="ld-line">{items(row)}</div>}
+      {decided.length > 0 && <div className="ld-line">{items(decided)}</div>}
+      {figs.length > 0 && (
+        <div className="ld-figs">{figs.map((p) => (
+          // Over the limit (+) in red.
+          <div key={p.label} className={p.label.startsWith("Over") && p.value.startsWith("+") ? "t-red" : ""}><small>{p.label.startsWith("Over") ? "Over / under" : p.label}</small><b>{p.value}</b></div>
+        ))}</div>
+      )}
+    </div>
+  );
+}
 
 const EVENTS: ActivityEvent[] = ["Rule changed", "Setting changed", "Subscription added", "Subscription changed", "Subscription removed", "Alert raised", "Alert acknowledged", "Action created", "Action status changed", "Action reassigned", "Message sent"];
 
@@ -41,7 +72,7 @@ export function ActivityLog() {
           <div className="tw"><table className="dt compact" data-activity>
             <thead><tr><th>When</th><th>Who</th><th>Event type</th><th>Record type</th><th>Record</th><th>Field</th><th>Old</th><th>New</th><th>Note</th></tr></thead>
             <tbody>{pg.rows.map((a, i) => (
-              <tr key={i}><td className="nw">{a.at}</td><td>{clamp(a.user)}</td><td className="nw"><b>{a.event}</b></td><td>{clamp(a.recordType)}</td><td className="nw">{a.record}</td><td>{clamp(a.field || "—")}</td><td>{clamp(a.old || "—")}</td><td className="wrap">{clamp(a.new || "—")}</td><td className="wrap">{clamp(a.note || "—")}</td></tr>
+              <tr key={i} data-detail={parseActionNote(a.note) ? "" : undefined}><td className="nw">{a.at}</td><td>{clamp(a.user)}</td><td className="nw"><b>{a.event}</b></td><td>{clamp(a.recordType)}</td><td className="nw">{a.record}</td><td>{clamp(a.field || "—")}</td><td>{clamp(a.old || "—")}</td><td className="wrap">{clamp(a.new || "—")}</td><td className="wrap"><Note text={a.note} /></td></tr>
             ))}</tbody>
           </table></div>
         )}
