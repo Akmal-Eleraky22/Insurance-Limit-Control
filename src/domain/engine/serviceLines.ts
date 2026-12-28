@@ -151,3 +151,38 @@ export function targets(lines: ServiceLine[], past: ServiceLine[][], limit: numb
   split(all * limit, "", count ? all3.reduce((t, n) => t + n.charge, 0) / count : null);
   return out;
 }
+
+/** One saved target row: what the Drill-down shows for a department, specialty or doctor (OPD & ER, both departments). */
+export interface TargetRow {
+  level: "Department" | "Specialty" | "Doctor";
+  /** The specialty; for a department row the department. */
+  spec: string;
+  name: string;
+  patients: number;
+  charge: number;
+  /** The share of the limit total, or null when the row has no target. */
+  share: number | null;
+}
+
+/**
+ * The rows of the Drill-down "Department: All" view with their targets: the two departments, every specialty and every
+ * doctor under it. Figures as the screen shows them: patients counted once in each row, share added up over OPD and ER.
+ * `lines` and `past` already have the exclusions applied.
+ */
+export function targetRows(lines: ServiceLine[], past: ServiceLine[][], limit: number): TargetRow[] {
+  const shares = past.length ? targets(lines, past, limit) : [];
+  const sum = (pick: (s: TargetNode) => boolean) => {
+    const mine = shares.filter(pick);
+    return mine.length ? mine.reduce((t, s) => t + s.amount, 0) : null;
+  };
+  const out: TargetRow[] = [];
+  for (const dept of ["OPD", "ER"] as const) {
+    const t = lineTotals(lines.filter((l) => l.er === (dept === "ER")));
+    if (t.patients || t.charge) out.push({ level: "Department", spec: dept, name: dept, patients: t.patients, charge: t.charge, share: sum((s) => s.dept === dept && s.doc === undefined) });
+  }
+  for (const s of lineCut(lines, "spec")) {
+    out.push({ level: "Specialty", spec: s.value, name: s.value, patients: s.patients, charge: s.charge, share: sum((x) => x.spec === s.value && x.doc === undefined) });
+    for (const d of lineCut(s.lines, "doc")) out.push({ level: "Doctor", spec: s.value, name: d.value, patients: d.patients, charge: d.charge, share: sum((x) => x.spec === s.value && x.doc === d.value) });
+  }
+  return out;
+}

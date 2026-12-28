@@ -20,6 +20,7 @@ import { unmappedCheck, type UnmappedCode } from "../domain/engine/mapping";
 import { buildSnapshotModel, detailValues, filterDetails, resolveDetails, snapshotDateOn, SOURCE_BU } from "../domain/engine/snapshots";
 import { scheduledMessages, type SummaryContent } from "../domain/engine/summaries";
 import { shortDay } from "../domain/calendar";
+import { saveTargetsIfNeeded } from "../data/dataverse/targetsDataverse";
 import { navigationItems, navigationTree, screenFromHash, screenHref } from "../navigation";
 import { SCREENS, permsFor, roleKey, roleLabel, rolesFor, type AlertTab, type Perms, type Role, type ScreenId } from "../domain/permissions";
 import type {
@@ -275,6 +276,14 @@ function useAppState() {
       if (first && !data.setup.accounts.some((a) => a.active && a.id === sel.accountId)) setSel((s) => ({ ...s, accountId: first.id }));
     }
   }, [data, base]);
+
+  /* ---------- Saved targets: once a session, in the background, after the Dataverse data is loaded (the screen never waits) ---------- */
+  const targetsSaved = useRef(false);
+  useEffect(() => {
+    if (!data || targetsSaved.current || data.snap?.kind !== "dataverse" || needsDefault.current) return;
+    targetsSaved.current = true;
+    void saveTargetsIfNeeded(data.setup, sel.accountId, sel.buId);
+  }, [data, sel.accountId, sel.buId]);
 
   /** Last day that can be shown: the newest snapshot on snapshot data, the last feed day otherwise. */
   // SQL snapshots: up to the newest snapshot (today's month), or the whole month for an earlier month. Never a future day.

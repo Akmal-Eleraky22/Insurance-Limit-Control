@@ -105,6 +105,11 @@
           "entitySetName": "ilc_exclusioncodes",
           "logicalName": "ilc_exclusioncode",
           "isHidden": false
+        },
+        "targets": {
+          "entitySetName": "ilc_targets",
+          "logicalName": "ilc_target",
+          "isHidden": false
         }
       },
       "environmentVariableName": ""

@@ -25,6 +25,7 @@ export * as Ilc_generalsettingsModel from './models/Ilc_generalsettingsModel';
 export * as Ilc_limitrulesModel from './models/Ilc_limitrulesModel';
 export * as Ilc_servicelinesModel from './models/Ilc_servicelinesModel';
 export * as Ilc_subscriptionrecipientsModel from './models/Ilc_subscriptionrecipientsModel';
+export * as Ilc_targetsModel from './models/Ilc_targetsModel';
 export * as SystemusersModel from './models/SystemusersModel';
 export * as TeamsModel from './models/TeamsModel';
 
@@ -49,5 +50,6 @@ export * from './services/Ilc_generalsettingsService';
 export * from './services/Ilc_limitrulesService';
 export * from './services/Ilc_servicelinesService';
 export * from './services/Ilc_subscriptionrecipientsService';
+export * from './services/Ilc_targetsService';
 export * from './services/SystemusersService';
 export * from './services/TeamsService';
