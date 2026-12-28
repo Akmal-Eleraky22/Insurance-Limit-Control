@@ -24,11 +24,12 @@ import { RowAlertForm } from "./ui/screens/monitor/RowAlertForm";
 import { SystemSettings } from "./ui/screens/manage/SystemSettings";
 import { ActivityLog } from "./ui/screens/manage/ActivityLog";
 import { Mapping } from "./ui/screens/manage/Mapping";
+import { Exclusions } from "./ui/screens/manage/Exclusions";
 import { Integrations } from "./ui/screens/manage/Integrations";
 
 const SCREEN: Record<ScreenId, ComponentType> = {
   overview: Overview, status: LimitStatus, drill: DrillDown, alerts: Alerts, actions: Actions, dashboard: Dashboard,
-  rules: LimitRules, subscriptions: Alerts, settings: SystemSettings, activity: ActivityLog, mapping: Mapping,
+  rules: LimitRules, subscriptions: Alerts, settings: SystemSettings, activity: ActivityLog, mapping: Mapping, exclusions: Exclusions,
   patients: Patients, drivers: Drivers, portfolio: Portfolio, close: MonthClose,
   flow: DecisionFlow, scenarios: Scenarios, plan: ActionCenter, opportunities: Opportunities, execution: Execution, learning: Learning, advisor: Advisor,
   integrations: Integrations,

@@ -89,10 +89,24 @@ export const dataSourcesInfo = {
     "dataSourceType": "Dataverse",
     "apis": {}
   },
+  "ilc_dailysummaries": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "ilc_dailysummaryid",
+    "dataSourceType": "Dataverse",
+    "apis": {}
+  },
   "ilc_departmentgroups": {
     "tableId": "",
     "version": "",
     "primaryKey": "ilc_departmentgroupid",
+    "dataSourceType": "Dataverse",
+    "apis": {}
+  },
+  "ilc_exclusioncodes": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "ilc_exclusioncodeid",
     "dataSourceType": "Dataverse",
     "apis": {}
   },
@@ -107,6 +121,13 @@ export const dataSourcesInfo = {
     "tableId": "",
     "version": "",
     "primaryKey": "ilc_limitruleid",
+    "dataSourceType": "Dataverse",
+    "apis": {}
+  },
+  "ilc_servicelines": {
+    "tableId": "",
+    "version": "",
+    "primaryKey": "ilc_servicelineid",
     "dataSourceType": "Dataverse",
     "apis": {}
   },

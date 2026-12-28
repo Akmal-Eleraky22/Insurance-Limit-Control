@@ -15,7 +15,7 @@ import { ILC_ROLE_NAMES } from "./securityRoles";
 
 export type ScreenId =
   | "overview" | "status" | "drill" | "alerts" | "actions" | "dashboard"
-  | "rules" | "subscriptions" | "settings" | "activity" | "mapping"
+  | "rules" | "subscriptions" | "settings" | "activity" | "mapping" | "exclusions"
   // Later phases: kept in the code, hidden in Phase 1 (shown only when Test tools turns them on).
   | "patients" | "drivers" | "portfolio" | "close"
   | "flow" | "scenarios" | "plan" | "opportunities" | "execution" | "learning" | "advisor"
@@ -35,6 +35,7 @@ export const SCREENS: Record<ScreenId, { title: string; group: ScreenGroup; menu
   // A tab of the Alerts screen (Alerts › Subscriptions), not a menu item of its own.
   subscriptions: { title: "Alert subscriptions", group: "Monitor", menu: false },
   settings: { title: "System settings", group: "Settings" },
+  exclusions: { title: "Exclusions", group: "Settings" },
   activity: { title: "Activity log", group: "Settings" },
   mapping: { title: "Dotcare mapping", group: "Settings", menu: false },
   // Charge Per Patient holds patient IDs: Admin and User only (see INSURANCE_PHASE1). A coordinator gets it with the later-phase screens.
@@ -55,7 +56,7 @@ export const SCREENS: Record<ScreenId, { title: string; group: ScreenGroup; menu
 export const GROUP_ORDER = ["Monitor", "Settings", "Later phases"] as const;
 
 const PHASE1: ScreenId[] = ["overview", "status", "drill", "alerts", "actions", "dashboard"];
-const SETTINGS: ScreenId[] = ["rules", "subscriptions", "settings", "activity", "mapping"];
+const SETTINGS: ScreenId[] = ["rules", "subscriptions", "exclusions", "settings", "activity", "mapping"];
 /** The Insurance team (Admin, User) also sees Patients in Phase 1: it reads Charge Per Patient, which only these roles may read. */
 const INSURANCE_PHASE1: ScreenId[] = PHASE1.concat(["patients"]);
 const LATER_INSURANCE: ScreenId[] = ["drivers", "portfolio", "close", "flow", "scenarios", "plan", "opportunities", "execution", "learning", "advisor", "integrations"];

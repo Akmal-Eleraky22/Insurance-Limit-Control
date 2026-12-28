@@ -12,11 +12,6 @@ export const Ilc_actionsendbatchsstatecode = {
   1: 'Inactive'
 } as const;
 export type Ilc_actionsendbatchsstatecode = keyof typeof Ilc_actionsendbatchsstatecode;
-export const Ilc_actionsendbatchsstatuscode = {
-  1: 'Active',
-  2: 'Inactive'
-} as const;
-export type Ilc_actionsendbatchsstatuscode = keyof typeof Ilc_actionsendbatchsstatuscode;
 
 export interface Ilc_actionsendbatchsBase {
   ilc_actioncount?: number;
@@ -28,7 +23,7 @@ export interface Ilc_actionsendbatchsBase {
   importsequencenumber?: number;
   overriddencreatedon?: string;
   statecode: Ilc_actionsendbatchsstatecode;
-  statuscode?: Ilc_actionsendbatchsstatuscode;
+  statuscode?: string;
   timezoneruleversionnumber?: number;
   utcconversiontimezonecode?: number;
 }

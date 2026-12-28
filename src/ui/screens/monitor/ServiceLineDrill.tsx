@@ -1,0 +1,168 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { loadExclusions, type ExclusionCode } from "../../../data/dataverse/exclusionsDataverse";
+import { loadPastMonth, loadServiceLines } from "../../../data/dataverse/serviceLinesDataverse";
+import { fmtDay, iso } from "../../../domain/calendar";
+import { pathText, rowStatus, sameScope } from "../../../domain/engine/drill";
+import { RANK, registerValueNames, valName } from "../../../domain/constants";
+import { serviceValue } from "../../../domain/engine/snapshots";
+import { worse } from "../../../domain/engine/limits";
+import type { Scope } from "../../../domain/types";
+import { actionTypesFor } from "../act/ActionForms";
+import { exclude, lineCut, lineTotals, splitInpatient, targets, type InpatientLine, type LineLevel, type ServiceLine } from "../../../domain/engine/serviceLines";
+import { avg, int, sar, signed } from "../../../domain/format";
+import { useData } from "../../../state/AppStore";
+import { Icon } from "../../icons";
+import { Button, Card, Empty, Field, IconAction, LevelChip, SearchBox, Segmented } from "../../components/primitives";
+
+const NAMES: Record<LineLevel, string> = { spec: "Specialty", doc: "Doctor", svc: "Service" };
+
+/** Drill-down on the service lines: month to the as-of day, specialty › doctor › service. */
+export function ServiceLineDrill({ source }: { source: ReactNode }) {
+  const c = useData();
+  const from = iso(1), to = iso(c.asof);
+  const group = c.sel.group, inpatient = group !== "OPD_ER";
+  const [data, setData] = useState<{ lines: InpatientLine[]; loading: boolean; error: string }>({ lines: [], loading: true, error: "" });
+  const [tries, setTries] = useState(0);
+  const [start, setStart] = useState<LineLevel>("spec");
+  const [dept, setDept] = useState<"all" | "opd" | "er">("all");
+  const [open, setOpen] = useState<Record<string, true>>({});
+  const [q, setQ] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    setData({ lines: [], loading: true, error: "" });
+    loadServiceLines(from, to, inpatient).then(
+      (lines) => {
+        if (!live) return;
+        // An action keeps the service by its id; this gives the id its name on the screen.
+        registerValueNames(lines.filter((l) => l.svcId).map((l) => [serviceValue(l.svcId!), l.svc] as [string, string]));
+        setData({ lines, loading: false, error: "" });
+      },
+      (e) => live && setData({ lines: [], loading: false, error: e instanceof Error ? e.message : String(e) }),
+    );
+    return () => { live = false; };
+  }, [from, to, inpatient, tries]);
+
+  // Targets need the past months: the three before the monitored one, those that have lines.
+  const [history, setHistory] = useState<{ months: { name: string; lines: ServiceLine[] }[]; loading: boolean; error: string }>({ months: [], loading: true, error: "" });
+  useEffect(() => {
+    let live = true;
+    if (inpatient) return;
+    setHistory({ months: [], loading: true, error: "" });
+    const first = new Date(from + "T00:00:00Z");
+    const ranges = [3, 2, 1].map((back) => {
+      const a = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() - back, 1)), b = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() - back + 1, 0));
+      return { name: a.toLocaleString("en-GB", { month: "long", timeZone: "UTC" }), from: a.toISOString().slice(0, 10), to: b.toISOString().slice(0, 10) };
+    });
+    Promise.all(ranges.map((r) => loadPastMonth(r.from, r.to).then((lines) => ({ name: r.name, lines })))).then(
+      (months) => live && setHistory({ months: months.filter((m) => m.lines.length), loading: false, error: "" }),
+      (e) => live && setHistory({ months: [], loading: false, error: e instanceof Error ? e.message : String(e) }),
+    );
+    return () => { live = false; };
+  }, [from, inpatient, tries]);
+
+  // The excluded codes are read each time the view opens. No figures until they are known.
+  const [codes, setCodes] = useState<{ rows: ExclusionCode[]; loading: boolean; error: string }>({ rows: [], loading: true, error: "" });
+  useEffect(() => {
+    let live = true;
+    setCodes({ rows: [], loading: true, error: "" });
+    loadExclusions().then(
+      (rows) => live && setCodes({ rows, loading: false, error: "" }),
+      (e) => live && setCodes({ rows: [], loading: false, error: e instanceof Error ? e.message : String(e) }),
+    );
+    return () => { live = false; };
+  }, [tries]);
+  const excluded = useMemo(() => new Set(codes.rows.filter((x) => !x.deactivated && x.accountId === c.sel.accountId && x.group === (inpatient ? "INP_ICU" : "OPD_ER")).map((x) => x.code.toLowerCase())), [codes.rows, c.sel.accountId, inpatient]);
+  const current = useMemo(() => exclude(data.lines, excluded), [data.lines, excluded]);
+
+  // The doctor-level view is only for the roles that may see it.
+  const levels = (["spec", "doc", "svc"] as LineLevel[]).filter((k) => c.perms.cuts.includes(k));
+  const path = levels.slice(Math.max(0, levels.indexOf(start)));
+  const split = useMemo(() => (inpatient ? splitInpatient(current) : null), [current, inpatient]);
+  const lines: ServiceLine[] = useMemo(() => (split ? split[group === "ICU" ? "ICU" : "INP"].lines : dept === "all" ? current : current.filter((l) => l.er === (dept === "er"))), [split, group, current, dept]);
+  const total = useMemo(() => lineTotals(lines, inpatient), [lines, inpatient]);
+  const limit = c.rule?.limit ?? null, min = c.data.setup.general.levelMin;
+  const find = q.trim().toLowerCase();
+  // Worked out on all OPD and ER lines, so the Department switch only picks rows and never changes a target.
+  const shares = useMemo(() => (inpatient || limit == null || !history.months.length ? [] : targets(current, history.months.map((m) => exclude(m.lines, excluded)), limit)), [current, history.months, excluded, limit, inpatient]);
+  /** The share of the limit total that belongs to a row, or null when the row has no target (a service). */
+  const shareOf = (spec: string | undefined, doc: string | undefined) => {
+    const mine = shares.filter((s) => (dept === "all" || s.dept === (dept === "er" ? "ER" : "OPD")) && (spec === undefined || s.spec === spec) && (doc === undefined ? s.doc === undefined : s.doc === doc));
+    return mine.length ? mine.reduce((t, s) => t + s.amount, 0) : null;
+  };
+
+  const acts = c.data.ops.actions.filter((a) => a.accountId === c.sel.accountId && a.buId === c.sel.buId && a.group === group);
+  const hot = !!c.m && RANK[worse(c.m.status, c.m.projStatus)] > 0;
+
+  const rows: ReactNode[] = [];
+  const walk = (ls: ServiceLine[], depth: number, parent: string, above: Scope) => {
+    const k = path[depth], kid = path[depth + 1];
+    lineCut(k === "svc" ? ls.filter((l) => !l.excluded) : ls, k, inpatient)
+      .filter((r) => depth > 0 || !find || r.value.toLowerCase().includes(find))
+      .forEach((r) => {
+        const id = parent + "/" + k + ":" + r.value, name = r.value || "Unknown";
+        // INP and ICU limits are per patient-night. A service row is compared too, over the nights it was charged on.
+        const count = inpatient ? r.nights : r.patients, judged = count > 0;
+        const over = !judged || limit == null ? null : r.charge - limit * count;
+        const svcId = k === "svc" ? r.lines[0].svcId : "";
+        const scope: Scope = { ...above, [k]: svcId ? serviceValue(svcId) : r.value };
+        const nm = pathText(scope, valName) || name;
+        const na = acts.filter((a) => sameScope(a.scope, scope)).length;
+        const share = inpatient || k === "svc" ? null : shareOf(scope.spec, scope.doc);
+        const target = share != null && r.patients ? share / r.patients : null, gap = share == null ? null : r.charge - share;
+        const miss = Object.values(scope).includes(""), allowed = actionTypesFor(c.data.setup.actionTypes, scope).length > 0;
+        rows.push(
+          <tr key={id} className={"d" + depth} data-level={k} data-name={r.value}>
+            <td><div className="tn" style={{ paddingLeft: depth * 26 }}>
+              {kid ? <button type="button" className="tog" aria-expanded={!!open[id]} aria-label={(open[id] ? "Close " : "Open ") + name} onClick={() => setOpen((o) => { const n = { ...o }; if (n[id]) delete n[id]; else n[id] = true; return n; })}><Icon name={open[id] ? "chevronDown" : "chevronRight"} size={16} strokeWidth={2} /></button> : <span className="tog off" />}
+              <div><b>{name}</b>{na > 0 && <span className="marks"><button type="button" className="chip brand sm" onClick={() => c.go("actions")}>{na} {na === 1 ? "action" : "actions"}</button></span>}</div>
+            </div></td>
+            <td>{c.rule && judged ? <LevelChip s={rowStatus(r.charge, count, c.rule, min)} nights={inpatient} /> : <span className="note">—</span>}</td>
+            <td className="n">{int(count)}</td>
+            <td className="n"><b>{int(r.charge)}</b></td>
+            {!inpatient && <td className="n">{target == null ? "—" : avg(target)}</td>}
+            <td className="n">{avg(r.average)}</td>
+            {!inpatient && <td className={"n " + (gap != null && gap > 0 ? "t-red" : "")}>{gap == null ? "—" : <b>{signed(gap)}</b>}</td>}
+            <td className={"n " + (over != null && over > 0 ? "t-red" : "")}>{over == null ? "—" : <b>{signed(over)}</b>}</td>
+            {c.perms.createAction && <td><div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <IconAction icon="plus" label={"Create action for " + nm} tip={miss ? "The value is missing in the source" : !allowed ? "No action type allows this level" : "Add an action for this row"} disabled={miss || !allowed} onClick={() => c.setActionDraft({ scope, level: true, direction: over != null && over > 0 && hot ? "Decrease" : "", figures: { businessUnit: "", specialty: "", doctor: "", diagnosis: "", serviceCode: "", service: "", patients: r.patients, charge: r.charge, average: r.average, overUnder: over } })}>Action</IconAction>
+            </div></td>}
+          </tr>,
+        );
+        if (kid && open[id]) walk(r.lines, depth + 1, id, scope);
+      });
+  };
+  if (path.length) walk(lines, 0, "", {});
+  // Total target: all the targets in SAR together, per patient (each patient counted once).
+  const totalShare = inpatient ? null : shareOf(undefined, undefined);
+  const totalTarget = totalShare != null && total.patients ? totalShare / total.patients : null, totalGap = totalShare == null ? null : total.charge - totalShare;
+
+  return (
+    <Card>
+      <div className="toolbar">
+        {source}
+        <Field label="Start from" float="fixed"><Segmented label="Start from" value={start} onChange={(v) => { setStart(v as LineLevel); setOpen({}); }} options={levels.map((k) => [k, NAMES[k]] as [LineLevel, string])} /></Field>
+        {!inpatient && <Field label="Department" float="fixed"><Segmented label="Department" value={dept} onChange={(v) => setDept(v as "all" | "opd" | "er")} options={[["all", "All"], ["opd", "Outpatient"], ["er", "ER"]]} /></Field>}
+        <SearchBox value={q} onChange={setQ} placeholder={`Search ${NAMES[path[0] ?? "spec"].toLowerCase()}`} />
+      </div>
+      <p className="note" style={{ margin: "10px 0" }}>
+        Calculated from the service lines, {fmtDay(1)} to {fmtDay(c.asof)}. Charge is the company share. Services on the exclusion list are not counted or listed. Unbilled lines are not separated yet. The lines have no business unit, so all of them are included.
+        {!inpatient && (history.loading ? " Loading the past months for the targets…" : history.error ? " The targets could not be calculated: " + history.error : history.months.length ? ` Target: the limit split by each specialty's and doctor's usual charge in ${history.months.map((m) => m.name).join(" and ")}.` : " There is no past month, so there are no targets.")}
+        {inpatient && " ICU includes CCU, PICU, NICU and IMCU for now. Nights are counted from the Accommodation lines."}
+      </p>
+      {data.loading || codes.loading ? <Empty title="Loading the service lines…" />
+        : codes.error ? <Empty title="The excluded codes could not be loaded" icon="alert">{codes.error}<div style={{ marginTop: 10 }}><Button kind="primary" onClick={() => setTries((n) => n + 1)}>Try again</Button></div></Empty>
+        : data.error ? <Empty title="The service lines could not be loaded" icon="alert">{data.error}<div style={{ marginTop: 10 }}><Button kind="primary" onClick={() => setTries((n) => n + 1)}>Try again</Button></div></Empty>
+        : !rows.length ? <Empty title={find ? "No rows match the search" : "No service lines for these days"} /> : (
+          <div className="tw sticky-first sticky-head sticky-foot"><table className="dt" data-source="lines">
+            <thead><tr><th>{path.map((k) => NAMES[k]).join(" › ")}</th><th>Status</th><th className="n">{inpatient ? "Patient-nights" : "Patients"}</th><th className="n">Charge (SAR)</th>{!inpatient && <th className="n">Target</th>}<th className="n">Average</th>{!inpatient && <th className="n">Above / below target (SAR)</th>}<th className="n">{inpatient ? "Over / under (SAR)" : "Over / under limit (SAR)"}</th>{c.perms.createAction && <th></th>}</tr></thead>
+            <tbody>{rows}</tbody>
+            <tfoot><tr><td>Total</td><td></td><td className="n">{int(inpatient ? total.nights : total.patients)}</td><td className="n">{int(total.charge)}</td>{!inpatient && <td className="n">{totalTarget == null ? "—" : avg(totalTarget)}</td>}<td className="n">{avg(total.average)}</td>{!inpatient && <td className={"n " + (totalGap != null && totalGap > 0 ? "t-red" : "")}>{totalGap == null ? "—" : <b>{signed(totalGap)}</b>}</td>}<td className="n">{limit == null ? "—" : signed(total.charge - limit * (inpatient ? total.nights : total.patients))}</td>{c.perms.createAction && <td></td>}</tr></tfoot>
+          </table></div>
+        )}
+      <div className="recon">
+        <span className="note">Total: {sar(total.charge)}. A {inpatient ? "night" : "patient"} can appear in several rows, so the rows can add up to more than the total. A row needs at least {min} {inpatient ? "patient-nights" : "patients"} to get a status.</span>
+      </div>
+    </Card>
+  );
+}

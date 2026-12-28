@@ -234,22 +234,7 @@
           "x-ms-dataverse-type": "BooleanType",
           "x-ms-schema-name": "IsDefault",
           "x-ms-read-only": true,
-          "required": true,
-          "enum": [
-            "No",
-            "Yes"
-          ],
-          "x-ms-enum-values": [
-            0,
-            1
-          ],
-          "Color": [
-            null,
-            null
-          ],
-          "x-ms-optionsetmetadataid": "f98cbf0d-863e-4a5b-833e-15501eba1d75",
-          "x-ms-isGlobal": false,
-          "x-ms-optionSetType": "Boolean"
+          "required": true
         },
         "isdefaultname": {
           "type": "string",
@@ -265,23 +250,7 @@
           "x-ms-dataverse-attribute": "issastokenset",
           "x-ms-dataverse-type": "BooleanType",
           "x-ms-schema-name": "IsSasTokenSet",
-          "x-ms-read-only": true,
-          "enum": [
-            "No",
-            "Yes"
-          ],
-          "x-ms-enum-values": [
-            0,
-            1
-          ],
-          "Color": [
-            null,
-            null
-          ],
-          "x-ms-optionsetmetadataid": "308a9725-d926-4620-8af4-0a8839cb12c3",
-          "x-ms-isGlobal": true,
-          "x-ms-optionsetdisplayname": "Is Encrypted Attribute Value Set",
-          "x-ms-optionSetType": "Boolean"
+          "x-ms-read-only": true
         },
         "issastokensetname": {
           "type": "string",
@@ -519,22 +488,7 @@
           "x-ms-dataverse-type": "BooleanType",
           "x-ms-schema-name": "SystemManaged",
           "x-ms-read-only": true,
-          "required": true,
-          "enum": [
-            "No",
-            "Yes"
-          ],
-          "x-ms-enum-values": [
-            0,
-            1
-          ],
-          "Color": [
-            null,
-            null
-          ],
-          "x-ms-optionsetmetadataid": "445356a7-a34d-4590-8c70-f993abac57d4",
-          "x-ms-isGlobal": false,
-          "x-ms-optionSetType": "Boolean"
+          "required": true
         },
         "systemmanagedname": {
           "type": "string",

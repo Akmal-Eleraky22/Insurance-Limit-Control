@@ -328,23 +328,7 @@
           "title": "Status Reason",
           "x-ms-dataverse-attribute": "statuscode",
           "x-ms-dataverse-type": "StatusType",
-          "x-ms-schema-name": "statuscode",
-          "enum": [
-            "Active",
-            "Inactive"
-          ],
-          "x-ms-enum-values": [
-            1,
-            2
-          ],
-          "Color": [
-            null,
-            null
-          ],
-          "x-ms-optionsetmetadataid": "f60500a2-72fb-f111-a2ce-00224882d001",
-          "x-ms-isGlobal": false,
-          "x-ms-optionsetdisplayname": "Status Reason",
-          "x-ms-optionSetType": "Status"
+          "x-ms-schema-name": "statuscode"
         },
         "statuscodename": {
           "type": "string",
