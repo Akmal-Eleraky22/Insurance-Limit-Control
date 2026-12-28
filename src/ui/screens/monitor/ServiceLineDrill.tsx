@@ -12,9 +12,18 @@ import { exclude, lineCut, lineTotals, splitInpatient, targets, type InpatientLi
 import { avg, int, sar, signed } from "../../../domain/format";
 import { useData } from "../../../state/AppStore";
 import { Icon } from "../../icons";
-import { Button, Card, Empty, Field, IconAction, LevelChip, SearchBox, Segmented } from "../../components/primitives";
+import { Button, Card, Empty, Field, IconAction, Kpi, LevelChip, SearchBox, Segmented, StatusChip, TONE_OF } from "../../components/primitives";
 
 const NAMES: Record<LineLevel, string> = { spec: "Specialty", doc: "Doctor", svc: "Service" };
+
+/** A variance as "per patient | total". The total is the figure of the column; per patient is the same total ÷ the patients (or nights). */
+const Var = ({ total, count }: { total: number | null; count: number }) => {
+  if (total == null) return <>—</>;
+  const per = count ? total / count : null;
+  return <span style={{ whiteSpace: "nowrap", color: total > 0.5 ? "var(--bad)" : total < -0.5 ? "var(--ok)" : undefined }}>{(per != null && per > 0.005 ? "+" : "") + avg(per)}<span className="t-muted" style={{ margin: "0 8px" }}>|</span><b style={{ color: "inherit" }}>{signed(total)}</b></span>;
+};
+const varTone = (v: number | null) => "n " + (v != null && v > 0 ? "t-red" : v != null && v < 0 ? "t-green" : "");
+const VarHead = ({ children }: { children: string }) => <th className="n">{children}<div className="note" style={{ fontWeight: 400 }}>per patient | total</div></th>;
 
 /** Drill-down on the service lines: month to the as-of day, specialty › doctor › service. */
 export function ServiceLineDrill({ source }: { source: ReactNode }) {
@@ -122,8 +131,8 @@ export function ServiceLineDrill({ source }: { source: ReactNode }) {
             <td className="n"><b>{int(r.charge)}</b></td>
             {!inpatient && <td className="n">{target == null ? "—" : avg(target)}</td>}
             <td className="n">{avg(r.average)}</td>
-            {!inpatient && <td className={"n " + (gap != null && gap > 0 ? "t-red" : "")}>{gap == null ? "—" : <b>{signed(gap)}</b>}</td>}
-            <td className={"n " + (over != null && over > 0 ? "t-red" : "")}>{over == null ? "—" : <b>{signed(over)}</b>}</td>
+            {!inpatient && <td className={varTone(gap)}><Var total={gap} count={r.patients} /></td>}
+            <td className={varTone(over)}><Var total={over} count={count} /></td>
             {c.perms.createAction && <td><div style={{ display: "flex", justifyContent: "flex-end" }}>
               <IconAction icon="plus" label={"Create action for " + nm} tip={miss ? "The value is missing in the source" : !allowed ? "No action type allows this level" : "Add an action for this row"} disabled={miss || !allowed} onClick={() => c.setActionDraft({ scope, level: true, direction: over != null && over > 0 && hot ? "Decrease" : "", figures: { businessUnit: "", specialty: "", doctor: "", diagnosis: "", serviceCode: "", service: "", patients: r.patients, charge: r.charge, average: r.average, overUnder: over } })}>Action</IconAction>
             </div></td>}
@@ -137,7 +146,26 @@ export function ServiceLineDrill({ source }: { source: ReactNode }) {
   const totalShare = inpatient ? null : shareOf(undefined, undefined);
   const totalTarget = totalShare != null && total.patients ? totalShare / total.patients : null, totalGap = totalShare == null ? null : total.charge - totalShare;
 
+  // The key figures of the rows below: the same total as the Total row, and they follow the Department switch.
+  const count = inpatient ? total.nights : total.patients;
+  const ceiling = limit == null ? null : limit * count, gapAll = ceiling == null ? null : total.charge - ceiling;
+  const status = c.rule && count ? rowStatus(total.charge, count, c.rule, c.rule.min) : null;
+  const erCharge = lines.filter((l) => l.er).reduce((t, l) => t + l.charge, 0);
+  const deptWord = inpatient ? (group === "ICU" ? "ICU" : "INP") : dept === "opd" ? "Outpatient" : dept === "er" ? "ER" : "OPD + ER";
+  const loss = gapAll != null && gapAll > 0;
+  const cards = !data.loading && !codes.loading && !data.error && !codes.error && limit != null && (
+    <div className="kpis">
+      <Kpi label={inpatient ? "Average per patient-night" : "Average per unique patient"} value={avg(total.average)} tone={!status || TONE_OF[status] === "muted" ? "muted" : (TONE_OF[status] as "ok")} icon="gauge" sub={`Limit ${avg(limit)}${totalTarget != null ? " · Target " + avg(totalTarget) : ""}`} extra={status && <StatusChip s={status} sm />} />
+      <Kpi label={inpatient ? "Patient-nights" : "Unique patients"} value={int(count)} icon={inpatient ? "bed" : "users"} sub={inpatient ? deptWord + ", from the Accommodation lines" : deptWord + ", counted once"} />
+      <Kpi label="Charge" value={sar(total.charge)} icon="coins" sub={!inpatient && dept === "all" ? `OPD ${int(total.charge - erCharge)} + ER ${int(erCharge)}` : deptWord + ", company share"} />
+      <Kpi label="Limit total" value={sar(ceiling)} icon="target" sub={`${int(count)} × ${avg(limit)}`} />
+      <Kpi label={loss ? "Loss to date" : "Room left"} value={sar(gapAll == null ? null : Math.abs(gapAll))} tone={loss ? "bad" : "ok"} icon={loss ? "alert" : "checkCircle"} sub={loss ? "Not claimable" : undefined} />
+    </div>
+  );
+
   return (
+    <>
+    {cards}
     <Card>
       <div className="toolbar">
         {source}
@@ -155,14 +183,15 @@ export function ServiceLineDrill({ source }: { source: ReactNode }) {
         : data.error ? <Empty title="The service lines could not be loaded" icon="alert">{data.error}<div style={{ marginTop: 10 }}><Button kind="primary" onClick={() => setTries((n) => n + 1)}>Try again</Button></div></Empty>
         : !rows.length ? <Empty title={find ? "No rows match the search" : "No service lines for these days"} /> : (
           <div className="tw sticky-first sticky-head sticky-foot"><table className="dt" data-source="lines">
-            <thead><tr><th>{path.map((k) => NAMES[k]).join(" › ")}</th><th>Status</th><th className="n">{inpatient ? "Patient-nights" : "Patients"}</th><th className="n">Charge (SAR)</th>{!inpatient && <th className="n">Target</th>}<th className="n">Average</th>{!inpatient && <th className="n">Above / below target (SAR)</th>}<th className="n">{inpatient ? "Over / under (SAR)" : "Over / under limit (SAR)"}</th>{c.perms.createAction && <th></th>}</tr></thead>
+            <thead><tr><th>{path.map((k) => NAMES[k]).join(" › ")}</th><th>Status</th><th className="n">{inpatient ? "Patient-nights" : "Patients"}</th><th className="n">Charge (SAR)</th>{!inpatient && <th className="n">Target</th>}<th className="n">Average</th>{!inpatient && <VarHead>Above / below target (SAR)</VarHead>}<VarHead>{inpatient ? "Over / under (SAR)" : "Over / under limit (SAR)"}</VarHead>{c.perms.createAction && <th></th>}</tr></thead>
             <tbody>{rows}</tbody>
-            <tfoot><tr><td>Total</td><td></td><td className="n">{int(inpatient ? total.nights : total.patients)}</td><td className="n">{int(total.charge)}</td>{!inpatient && <td className="n">{totalTarget == null ? "—" : avg(totalTarget)}</td>}<td className="n">{avg(total.average)}</td>{!inpatient && <td className={"n " + (totalGap != null && totalGap > 0 ? "t-red" : "")}>{totalGap == null ? "—" : <b>{signed(totalGap)}</b>}</td>}<td className="n">{limit == null ? "—" : signed(total.charge - limit * (inpatient ? total.nights : total.patients))}</td>{c.perms.createAction && <td></td>}</tr></tfoot>
+            <tfoot><tr><td>Total</td><td></td><td className="n">{int(inpatient ? total.nights : total.patients)}</td><td className="n">{int(total.charge)}</td>{!inpatient && <td className="n">{totalTarget == null ? "—" : avg(totalTarget)}</td>}<td className="n">{avg(total.average)}</td>{!inpatient && <td className={varTone(totalGap)}><Var total={totalGap} count={total.patients} /></td>}<td className={varTone(gapAll)}><Var total={gapAll} count={count} /></td>{c.perms.createAction && <td></td>}</tr></tfoot>
           </table></div>
         )}
       <div className="recon">
         <span className="note">Total: {sar(total.charge)}. A {inpatient ? "night" : "patient"} can appear in several rows, so the rows can add up to more than the total. A row needs at least {min} {inpatient ? "patient-nights" : "patients"} to get a status.</span>
       </div>
     </Card>
+    </>
   );
 }
