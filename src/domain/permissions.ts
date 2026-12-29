@@ -55,7 +55,8 @@ export const SCREENS: Record<ScreenId, { title: string; group: ScreenGroup; menu
 /** Sidebar order: daily work first, settings after, later-phase screens (Test tools only) last. */
 export const GROUP_ORDER = ["Monitor", "Settings", "Later phases"] as const;
 
-const PHASE1: ScreenId[] = ["overview", "status", "drill", "alerts", "actions", "dashboard"];
+// The Power BI Dashboard is no longer shown (29 Dec 2026).
+const PHASE1: ScreenId[] = ["overview", "status", "drill", "alerts", "actions"];
 const SETTINGS: ScreenId[] = ["rules", "subscriptions", "exclusions", "settings", "activity", "mapping"];
 /** The Insurance team (Admin, User) also sees Patients in Phase 1: it reads Charge Per Patient, which only these roles may read. */
 const INSURANCE_PHASE1: ScreenId[] = PHASE1.concat(["patients"]);

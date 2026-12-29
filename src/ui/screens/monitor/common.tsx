@@ -10,7 +10,7 @@ import { Button, Card, Empty, Kpi, StatusChip, TONE_OF } from "../../components/
 export function KeyStrip() {
   const c = useData();
   const m = c.m!, g = c.sel.group, over = (m.headroom || 0) < 0;
-  const snap = c.source === "snapshot";
+  const snap = c.source === "snapshot" && !c.x?.fromLines;
   const er = g === "OPD_ER" && !snap ? totals(filterLines(c.x, { vt: "R" }, c.asof), 0).C : 0;
   const all = totals(filterLines(c.x, {}, c.asof), 0), both = g === "OPD_ER" ? all.bothOpdEr : 0;
   // Snapshots: the OPD / ER split of the charge comes from the details of the same DataDate.

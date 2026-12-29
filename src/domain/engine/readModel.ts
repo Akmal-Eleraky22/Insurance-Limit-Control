@@ -61,6 +61,8 @@ export interface RuleIndex {
   snaps?: number[];
   /** SQL snapshots only: unique patients on each snapshot day (for INP and ICU, where the count above is patient-nights). */
   snapPatients?: Record<number, number>;
+  /** Built from the service lines (lineModel.ts), not from the SQL summary. */
+  fromLines?: boolean;
 }
 
 export interface DataQuality {

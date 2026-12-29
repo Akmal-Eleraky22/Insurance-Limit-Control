@@ -14,8 +14,8 @@ export async function loadServiceLines(from: string, to: string, inpatient: bool
   let skipToken: string | undefined;
   do {
     const r = await Ilc_servicelinesService.getAll({
-      // The past months only feed the targets, which need no service, date or room.
-      select: ["ilc_servicelineid", "ilc_patientcode", "ilc_visitclassification", "ilc_mainvisit", "ilc_visitdoctor", "ilc_companyshare", "ilc_productcode", ...(forTargets ? [] : ["ilc_servicename", "ilc_serviceid", "ilc_servicedate", "ilc_roomclass"])],
+      // The past OPD and ER months feed the targets and the forecast, which need no service or room (the date they need).
+      select: ["ilc_servicelineid", "ilc_patientcode", "ilc_visitclassification", "ilc_mainvisit", "ilc_visitdoctor", "ilc_companyshare", "ilc_productcode", "ilc_servicedate", ...(forTargets && !inpatient ? [] : ["ilc_servicename", "ilc_serviceid", "ilc_roomclass"])],
       filter: `statecode eq 0 and ${type} and ilc_servicedate ge ${from}T00:00:00Z and ilc_servicedate lt ${nextDay(to)}T00:00:00Z`,
       maxPageSize: 5000,
       ...(skipToken ? { skipToken } : {}),
@@ -38,6 +38,20 @@ export async function loadServiceLines(from: string, to: string, inpatient: bool
   return out;
 }
 
+/** The newest service date up to `upTo` (yyyy-mm-dd), or null when there are no lines. */
+export async function newestServiceDate(upTo: string): Promise<string | null> {
+  const r = await Ilc_servicelinesService.getAll({ select: ["ilc_servicedate"], filter: `statecode eq 0 and ilc_servicedate lt ${nextDay(upTo)}T00:00:00Z`, orderBy: ["ilc_servicedate desc"], top: 1 });
+  if (!r.success) throw new Error(r.error?.message || "unknown error");
+  const d = r.data?.[0]?.ilc_servicedate;
+  return d ? d.slice(0, 10) : null;
+}
+
+/** All lines of a range of days: Outpatient and ER, and Inpatient. Read once when the app loads. */
+export async function loadAllLines(from: string, to: string): Promise<{ opd: InpatientLine[]; inp: InpatientLine[] }> {
+  const [opd, inp] = await Promise.all([loadServiceLines(from, to, false), loadServiceLines(from, to, true)]);
+  return { opd, inp };
+}
+
 const pastMonths = new Map<string, Promise<InpatientLine[]>>();
 
 /** The OPD and ER lines of a finished month, read once while the app is open (reload the app to read them again). */
@@ -47,6 +61,19 @@ export function loadPastMonth(from: string, to: string): Promise<InpatientLine[]
     p = loadServiceLines(from, to, false, true);
     pastMonths.set(from, p);
     p.catch(() => pastMonths.delete(from));
+  }
+  return p;
+}
+
+const pastInpatient = new Map<string, Promise<InpatientLine[]>>();
+
+/** The Inpatient lines of a finished month (for the forecast), read once while the app is open. */
+export function loadPastInpatientMonth(from: string, to: string): Promise<InpatientLine[]> {
+  let p = pastInpatient.get(from);
+  if (!p) {
+    p = loadServiceLines(from, to, true, true);
+    pastInpatient.set(from, p);
+    p.catch(() => pastInpatient.delete(from));
   }
   return p;
 }

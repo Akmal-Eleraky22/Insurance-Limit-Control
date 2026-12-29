@@ -21,6 +21,12 @@ import { buildSnapshotModel, detailValues, filterDetails, resolveDetails, snapsh
 import { scheduledMessages, type SummaryContent } from "../domain/engine/summaries";
 import { shortDay } from "../domain/calendar";
 import { saveTargetsIfNeeded } from "../data/dataverse/targetsDataverse";
+import { loadAllLines, loadPastInpatientMonth, loadPastMonth, newestServiceDate } from "../data/dataverse/serviceLinesDataverse";
+import { historyForecast, monthSeries } from "../domain/engine/historyForecast";
+import type { InpatientLine } from "../domain/engine/serviceLines";
+import { loadExclusions, type ExclusionCode } from "../data/dataverse/exclusionsDataverse";
+import { lineIndex, type LineSet } from "../domain/engine/lineModel";
+import { exclude } from "../domain/engine/serviceLines";
 import { navigationItems, navigationTree, screenFromHash, screenHref } from "../navigation";
 import { SCREENS, permsFor, roleKey, roleLabel, rolesFor, type AlertTab, type Perms, type Role, type ScreenId } from "../domain/permissions";
 import type {
@@ -58,6 +64,10 @@ interface Data {
   snap: { summary: SnapshotSummaryRow[]; kind: "dataverse" | "test" } | null;
   ops: Operations;
   plans: Record<string, PlanState>;
+  /** Live app: the service lines of the month and the exclusion codes, read once. The figures come from them. Null: the SQL summary is used. */
+  lines: { set: LineSet; codes: ExclusionCode[] } | null;
+  /** Why the service lines could not be read (the app then uses the SQL summary). */
+  linesError: string;
 }
 
 const blankDrill: DrillState = { view: "spec", open: {}, from: null, to: null, vt: null, q: "" };
@@ -136,6 +146,12 @@ function useAppState() {
         const recent = await repos.snapshots.loadSummary(new Date(Date.UTC(ty, tm - 1, 1)).toISOString().slice(0, 10), today);
         if (no !== loadNo.current) return;
         latest = recent.map((r) => r.dataDate).filter((d) => d <= today).sort().pop() || null;
+        // Live app: the service lines decide the newest day (the summary is the fallback when there are no lines).
+        if (repos.snapshots.kind === "dataverse") {
+          const lineDay = await newestServiceDate(today).catch(() => null);
+          if (no !== loadNo.current) return;
+          if (lineDay) latest = lineDay;
+        }
         setNewest(latest);
         const [y, mi] = monthOfIso(wantDate.current || latest || today);
         setMonth(y, mi);
@@ -147,10 +163,17 @@ function useAppState() {
           detailAhead.current = { repos, date: latest, rows };
         } else detailAhead.current = null;
       } else setMonth(2026, 11);
-      const [refBus, people, setup, feed, ops, plans, summary] = await Promise.all([
+      // The service lines of the whole month, read once: moving between days, groups and screens then needs no new read.
+      const useLines = snapSet && repos.snapshots.kind === "dataverse";
+      let linesError = "";
+      const linesP = useLines
+        ? Promise.all([loadAllLines(iso(1), iso(DIM)), loadExclusions()]).then(([set, codes]) => ({ set, codes }), (e) => { linesError = e instanceof Error ? e.message : String(e); return null; })
+        : Promise.resolve(null);
+      const [refBus, people, setup, feed, ops, plans, summary, lines] = await Promise.all([
         repos.reference.listBusinessUnits(), repos.reference.listPeople(),
         repos.setup.load(), repos.feed.loadMonth(), repos.operations.load(), repos.planning.loadPlans(),
         snapSet ? repos.snapshots.loadSummary(iso(1), iso(DIM)) : Promise.resolve([] as SnapshotSummaryRow[]),
+        linesP,
       ]);
       if (no !== loadNo.current) return;
       // SQL snapshots: the business units are the ones the rows carry (their Business Unit lookup). Rows with no unit (older loads) have only
@@ -161,7 +184,9 @@ function useAppState() {
       detailCache.current = new Map();
       setDetailRows(null);
       if (snapSet) {
-        const days = summary.map((r) => isoToDay(r.dataDate)).filter((d) => d >= 1 && d <= DIM);
+        // Service lines: the newest line day in this month, else the whole month (an earlier month). Else the summary days.
+        const lineDay = latest ? isoToDay(latest) : 0;
+        const days = lines ? [lineDay >= 1 && lineDay <= DIM ? lineDay : DIM] : summary.map((r) => isoToDay(r.dataDate)).filter((d) => d >= 1 && d <= DIM);
         const last = days.length ? Math.max(...days) : 1, want = wantDate.current ? isoToDay(wantDate.current) : null;
         setAsof(want ? Math.max(1, Math.min(days.length ? last : DIM, want)) : last);
         wantDate.current = null;
@@ -169,7 +194,7 @@ function useAppState() {
       needsDefault.current = true;
       setProspects({});
       setWhatIf({ rows: {}, extra: sc.portfolioExtras.map((x) => ({ ...x })) });
-      setData({ repos, live: repos.live || { setup: false, operations: false }, bus, units: refBus, people, setup, initialSetup: setup, feed, snap: snapSet ? { summary, kind: repos.snapshots.kind } : null, ops, plans });
+      setData({ repos, live: repos.live || { setup: false, operations: false }, bus, units: refBus, people, setup, initialSetup: setup, feed, snap: snapSet ? { summary, kind: repos.snapshots.kind } : null, ops, plans, lines, linesError });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -292,9 +317,44 @@ function useAppState() {
   /* ---------- Selection, rule, evaluation ---------- */
   const key = ruleKey(sel.accountId, sel.buId, sel.group);
   const rule: LimitRule | null = data ? ruleOnDay(data.setup, sel.accountId, sel.buId, sel.group, asof) : null;
-  const x = indexOf(key);
+  // Live app: the selected limit is worked out from the service lines (exclusions of the account applied), not the summary.
+  const lineSet: LineSet | null = useMemo(() => {
+    const L = data?.lines;
+    if (!L) return null;
+    const codesOf = (g: "OPD_ER" | "INP_ICU") => new Set(L.codes.filter((q) => !q.deactivated && q.accountId === sel.accountId && q.group === g).map((q) => q.code.toLowerCase()));
+    return { opd: exclude(L.set.opd, codesOf("OPD_ER")), inp: exclude(L.set.inp, codesOf("INP_ICU")) };
+  }, [data?.lines, sel.accountId]);
+  const lineX = useMemo(() => (lineSet ? lineIndex(lineSet, sel.accountId, sel.buId, sel.group) : null), [lineSet, sel.accountId, sel.buId, sel.group]);
+  const x = lineX || indexOf(key);
+
+  /* ---------- The last 3 full months of service lines, read in the background, for the month-end forecast ---------- */
+  const [pastMonths, setPastMonths] = useState<{ months: { name: string; from: string; opd: InpatientLine[]; inp: InpatientLine[] }[]; loading: boolean; error: string } | null>(null);
+  useEffect(() => {
+    if (!data?.lines) { setPastMonths(null); return; }
+    let live = true;
+    setPastMonths({ months: [], loading: true, error: "" });
+    const y = MONTH.year, mi = MONTH.monthIndex;
+    const ranges = [3, 2, 1].map((back) => {
+      const a = new Date(Date.UTC(y, mi - back, 1)), b = new Date(Date.UTC(y, mi - back + 1, 0));
+      return { name: a.toLocaleString("en-GB", { month: "long", timeZone: "UTC" }), from: a.toISOString().slice(0, 10), to: b.toISOString().slice(0, 10) };
+    });
+    Promise.all(ranges.map((r) => Promise.all([loadPastMonth(r.from, r.to), loadPastInpatientMonth(r.from, r.to)]).then(([opd, inp]) => ({ name: r.name, from: r.from, opd, inp })))).then(
+      (months) => live && setPastMonths({ months: months.filter((m) => m.opd.length || m.inp.length), loading: false, error: "" }),
+      (e) => live && setPastMonths({ months: [], loading: false, error: e instanceof Error ? e.message : String(e) }),
+    );
+    return () => { live = false; };
+  }, [data?.lines]);
+  const pastSeries = useMemo(() => {
+    const L = data?.lines;
+    if (!L || !pastMonths?.months.length) return [];
+    const g = sel.group, cg = g === "OPD_ER" ? "OPD_ER" : "INP_ICU";
+    const codes = new Set(L.codes.filter((q) => !q.deactivated && q.accountId === sel.accountId && q.group === cg).map((q) => q.code.toLowerCase()));
+    return pastMonths.months.map((h) => monthSeries(h.name, h.from, g === "OPD_ER" ? h.opd : h.inp, g, codes));
+  }, [data?.lines, pastMonths, sel.group, sel.accountId]);
   const fm = data?.setup.general.forecastMethod || "trailing7";
   const m: Evaluation | null = useMemo(() => (rule ? evaluate(x, rule, asof, fm) : null), [x, rule, asof, fm]);
+  /** Month-end forecast from the last 3 months (service lines only). */
+  const histProj = useMemo(() => (rule && lineX && pastSeries.length ? historyForecast(lineX, sel.group, rule, asof, pastSeries) : null), [rule, lineX, pastSeries, sel.group, asof]);
 
   /* ---------- Alerts, notifications, summaries, mapping check ---------- */
   const alerts: Alert[] = useMemo(() => {
@@ -844,6 +904,9 @@ function useAppState() {
     noAccess: !!user && roleKey(role.id) === "none",
     /** How the role was decided: Insurance Limit Control roles found on the Dataverse user, and whether they could be read. */
     auth: { dataverseRoles: user?.dataverseRoles || [], roleCheck: user?.roleCheck || { ok: true, reason: "" } },
+    /** Live app: the month's service lines (raw, before exclusions) and the exclusion codes, read once. */
+    serviceLines: data?.lines ?? null, linesError: data?.linesError || "",
+    histProj, historyState: { loading: !!pastMonths?.loading, error: pastMonths?.error || "", months: pastMonths?.months.map((h) => h.name) || [] },
     sel, select, ov, setOv, asof, moveTo, openMonth, newest, maxDay, screen, go, entry, fields, backLabel,
     /** Push a deeper view of the current screen (drill level, detail page, Setup section). Back returns to the view before it. */
     deepen: (label: string, top = false) => navigate(screen, label, { top }),
@@ -861,7 +924,7 @@ function useAppState() {
      * patient-nights) while no snapshot of the month has a Patient Nights figure for that group yet. Shown as "No data
      * source yet", never as Not enough data. Judged per group: once an INP row has nights, INP shows its figures like OPD & ER.
      */
-    noSource: (g: LimitGroup | "All") => snapMode && g !== "All" && GROUP_UNIT[g] === "night" && !snapModel?.info.nightRowsBy[g],
+    noSource: (g: LimitGroup | "All") => snapMode && !data?.lines && g !== "All" && GROUP_UNIT[g] === "night" && !snapModel?.info.nightRowsBy[g],
     snap: snapModel?.info || null, snapKind: data?.snap?.kind || null,
     /** Snapshot details of the selected rule for the as-of day (`all`: every account and group). */
     detail: { date: detailRows?.date || null, wanted: detailDate, loading: detailState.loading, error: detailState.error, retry: () => { detailAhead.current = null; setDetailTry((n) => n + 1); }, lines: detailLines, all: details?.lines || [], duplicates: details?.duplicates || 0 },

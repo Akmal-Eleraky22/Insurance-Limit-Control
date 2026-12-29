@@ -30,7 +30,13 @@ export function ServiceLineDrill({ source }: { source: ReactNode }) {
   const c = useData();
   const from = iso(1), to = iso(c.asof);
   const group = c.sel.group, inpatient = group !== "OPD_ER";
-  const [data, setData] = useState<{ lines: InpatientLine[]; loading: boolean; error: string }>({ lines: [], loading: true, error: "" });
+  // The lines the app read once when it opened (live app); they are only read here when the app has none.
+  const shared = c.serviceLines;
+  const [own, setData] = useState<{ lines: InpatientLine[]; loading: boolean; error: string }>({ lines: [], loading: true, error: "" });
+  const data = useMemo(() => (shared ? { lines: (inpatient ? shared.set.inp : shared.set.opd).filter((l) => l.at.slice(0, 10) <= to), loading: false, error: "" } : own), [shared, inpatient, to, own]);
+  useEffect(() => {
+    if (shared) registerValueNames(shared.set.opd.concat(shared.set.inp).filter((l) => l.svcId).map((l) => [serviceValue(l.svcId!), l.svc] as [string, string]));
+  }, [shared]);
   const [tries, setTries] = useState(0);
   const [start, setStart] = useState<LineLevel>("spec");
   const [dept, setDept] = useState<"all" | "opd" | "er">("all");
@@ -39,6 +45,7 @@ export function ServiceLineDrill({ source }: { source: ReactNode }) {
 
   useEffect(() => {
     let live = true;
+    if (shared) return;
     setData({ lines: [], loading: true, error: "" });
     loadServiceLines(from, to, inpatient).then(
       (lines) => {
@@ -50,7 +57,7 @@ export function ServiceLineDrill({ source }: { source: ReactNode }) {
       (e) => live && setData({ lines: [], loading: false, error: e instanceof Error ? e.message : String(e) }),
     );
     return () => { live = false; };
-  }, [from, to, inpatient, tries]);
+  }, [from, to, inpatient, tries, shared]);
 
   // Targets need the past months: the three before the monitored one, those that have lines.
   const [history, setHistory] = useState<{ months: { name: string; lines: ServiceLine[] }[]; loading: boolean; error: string }>({ months: [], loading: true, error: "" });
@@ -71,16 +78,19 @@ export function ServiceLineDrill({ source }: { source: ReactNode }) {
   }, [from, inpatient, tries]);
 
   // The excluded codes are read each time the view opens. No figures until they are known.
-  const [codes, setCodes] = useState<{ rows: ExclusionCode[]; loading: boolean; error: string }>({ rows: [], loading: true, error: "" });
+  // With the shared lines, the codes read with them, so these figures and Limit status use the same exclusions.
+  const [ownCodes, setCodes] = useState<{ rows: ExclusionCode[]; loading: boolean; error: string }>({ rows: [], loading: true, error: "" });
+  const codes = useMemo(() => (shared ? { rows: shared.codes, loading: false, error: "" } : ownCodes), [shared, ownCodes]);
   useEffect(() => {
     let live = true;
+    if (shared) return;
     setCodes({ rows: [], loading: true, error: "" });
     loadExclusions().then(
       (rows) => live && setCodes({ rows, loading: false, error: "" }),
       (e) => live && setCodes({ rows: [], loading: false, error: e instanceof Error ? e.message : String(e) }),
     );
     return () => { live = false; };
-  }, [tries]);
+  }, [tries, shared]);
   const excluded = useMemo(() => new Set(codes.rows.filter((x) => !x.deactivated && x.accountId === c.sel.accountId && x.group === (inpatient ? "INP_ICU" : "OPD_ER")).map((x) => x.code.toLowerCase())), [codes.rows, c.sel.accountId, inpatient]);
   const current = useMemo(() => exclude(data.lines, excluded), [data.lines, excluded]);
 
