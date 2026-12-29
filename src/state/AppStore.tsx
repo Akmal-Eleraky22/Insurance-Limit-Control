@@ -22,7 +22,7 @@ import { scheduledMessages, type SummaryContent } from "../domain/engine/summari
 import { shortDay } from "../domain/calendar";
 import { saveTargetsIfNeeded } from "../data/dataverse/targetsDataverse";
 import { loadAllLines, loadPastInpatientMonth, loadPastMonth, newestServiceDate } from "../data/dataverse/serviceLinesDataverse";
-import { historyForecast, monthSeries } from "../domain/engine/historyForecast";
+import { historyForecast, lastMonthActual, monthSeries } from "../domain/engine/historyForecast";
 import type { InpatientLine } from "../domain/engine/serviceLines";
 import { loadExclusions, type ExclusionCode } from "../data/dataverse/exclusionsDataverse";
 import { lineIndex, type LineSet } from "../domain/engine/lineModel";
@@ -355,6 +355,8 @@ function useAppState() {
   const m: Evaluation | null = useMemo(() => (rule ? evaluate(x, rule, asof, fm) : null), [x, rule, asof, fm]);
   /** Month-end forecast from the last 3 months (service lines only). */
   const histProj = useMemo(() => (rule && lineX && pastSeries.length ? historyForecast(lineX, sel.group, rule, asof, pastSeries) : null), [rule, lineX, pastSeries, sel.group, asof]);
+  /** How the last full month ended, for comparison (service lines only). */
+  const lastMonth = useMemo(() => (rule && lineX && pastSeries.length ? lastMonthActual(rule, pastSeries) : null), [rule, lineX, pastSeries]);
 
   /* ---------- Alerts, notifications, summaries, mapping check ---------- */
   const alerts: Alert[] = useMemo(() => {
@@ -906,7 +908,7 @@ function useAppState() {
     auth: { dataverseRoles: user?.dataverseRoles || [], roleCheck: user?.roleCheck || { ok: true, reason: "" } },
     /** Live app: the month's service lines (raw, before exclusions) and the exclusion codes, read once. */
     serviceLines: data?.lines ?? null, linesError: data?.linesError || "",
-    histProj, historyState: { loading: !!pastMonths?.loading, error: pastMonths?.error || "", months: pastMonths?.months.map((h) => h.name) || [] },
+    histProj, lastMonth, historyState: { loading: !!pastMonths?.loading, error: pastMonths?.error || "", months: pastMonths?.months.map((h) => h.name) || [] },
     sel, select, ov, setOv, asof, moveTo, openMonth, newest, maxDay, screen, go, entry, fields, backLabel,
     /** Push a deeper view of the current screen (drill level, detail page, Setup section). Back returns to the view before it. */
     deepen: (label: string, top = false) => navigate(screen, label, { top }),

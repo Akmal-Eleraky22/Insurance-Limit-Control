@@ -134,3 +134,14 @@ export function historyForecast(x: RuleIndex | undefined, group: LimitGroup, rul
     avgLo, avgHi, lossLo: lossAt(avgLo), lossHi: lossAt(avgHi), months: usable.map((h) => h.name),
   };
 }
+
+/** How the last full month actually ended (newest of `past`), measured against today's limit. For comparison, not a forecast. */
+export function lastMonthActual(rule: LimitRule, past: MonthSeries[]): (Projection & { name: string; days: number }) | null {
+  const h = [...past].reverse().find((q) => upTo(q.n, q.days) > 0);
+  if (!h) return null;
+  const N = upTo(h.n, h.days), C = upTo(h.c, h.days), L = rule.limit;
+  return {
+    ...figures(N, C, L), window: h.days, rem: 0, newPerDay: N / h.days, chargePerDay: C / h.days, nFuture: 0, cFuture: 0,
+    required: null, expected: null, status: determineLimitStatus(N, C, L, rule, N), name: h.name, days: h.days,
+  };
+}
